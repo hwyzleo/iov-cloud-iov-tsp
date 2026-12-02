@@ -381,14 +381,24 @@ public class RemoteVehicleOperationAppService {
     }
 
     /**
-     * 应用技术投递事实（{@code vagw.rvo.delivery}）。
+     * 应用技术投递事实（{@code vagw.rvo.delivery}，严格 RVO JSON profile）。
      * <p>
-     * EX-01（{@code gateway_trace_id}）缺失/null/未知值一律容忍；EX-02 分支只记账不推进业务态。
+     * Adapter 已做全量 profile 校验；此处对直接调用方再做 {@code DOWNLINK_RECEIVED} 非空
+     * {@code originalMessageId} 防御性守卫（契约违背 → {@code CONTRACT_VIOLATION}，不查库、不写主表、
+     * 不派生 technicalStatus、不推 UMR）。{@code WAKE_GATE/SESSION_RECOVERY} 仅记账不推进业务态。
      *
      * @param fact 投递事实
      * @return 迁移结果
      */
     public RemoteOperationTransition applyDeliveryFact(RemoteDeliveryFactCommand fact) {
+        if (fact.stage() == RemoteDeliveryFactCommand.Stage.DOWNLINK_RECEIVED
+                && (fact.originalMessageId() == null || fact.originalMessageId().isBlank())) {
+            // 防御未来新入口绕过 codec：DOWNLINK 无下行 ID 不得关联推进
+            log.warn("投递事实 DOWNLINK_RECEIVED 缺少 original_message_id（契约违背，不推进）: correlationId={}",
+                    fact.correlationId());
+            return RemoteOperationTransition.ignored(RemoteOperationEventType.DISPATCH_FACT,
+                    RemoteOperationIgnoreReason.CONTRACT_VIOLATION);
+        }
         RemoteOperation operation = fact.correlationId() == null ? null
                 : operationRepository.findByOperationId(fact.correlationId()).orElse(null);
         if (operation == null) {

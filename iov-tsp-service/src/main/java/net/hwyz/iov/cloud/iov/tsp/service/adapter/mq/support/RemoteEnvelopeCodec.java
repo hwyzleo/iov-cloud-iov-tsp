@@ -4,7 +4,11 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONNull;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.core.JsonFactoryBuilder;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.InvalidProtocolBufferException;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.mq.consumer.support.WireInstantParser;
@@ -37,9 +41,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * RVO 报文编解码（IOV-TSP-DSN-CR-024 §14：common Envelope + proto-rvo payload 唯一 wire）。
@@ -52,7 +58,9 @@ import java.util.Map;
  *   <li>上行 {@code vin} 必填且与 Kafka Key 逐字一致、均为归一 VIN；{@code service}/{@code protocol_version}
  *       整串精确校验；未知 {@code payload_type} 返回 {@code null}（契约违背，不推进状态）；</li>
  *   <li>枚举 {@code UNSPECIFIED}/{@code UNRECOGNIZED} 与非法时间一律 fail-closed，不以 {@code now()} 兜底；</li>
- *   <li>{@code delivery}/{@code wake} 报文保持既有 UTF-8 JSON、snake_case、epoch millis 语义不变。</li>
+ *   <li>{@code delivery} 为严格 RVO JSON profile（IOV-TSP-DSN-CR-025 §5）：键白名单、精确类型、
+ *       stage 条件 presence、Key=vin 逐字一致，任何未登记键/表外枚举/隐式类型转换一律拒绝；</li>
+ *   <li>{@code wake} 报文保持既有 UTF-8 JSON、snake_case、epoch millis 语义不变。</li>
  * </ul>
  *
  * @author hwyz_leo
@@ -95,6 +103,20 @@ public final class RemoteEnvelopeCodec {
     public static final String PROTOCOL_VERSION_RVO_V1 = "rvo-v1";
 
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /**
+     * delivery 严格解析器（拒绝重复键与尾随内容；不允许单引号/注释/无引号键）
+     */
+    private static final ObjectMapper DELIVERY_JSON = new ObjectMapper(
+            new JsonFactoryBuilder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    /**
+     * delivery 允许键（RVO JSON profile §5.1；未登记键一律 fail-closed）
+     */
+    private static final Set<String> DELIVERY_KEYS = Set.of(
+            "original_message_id", "correlation_id", "vin", "stage", "outcome", "reason",
+            "retryable", "retry_after_ms", "occurred_at_ms", "gateway_trace_id");
 
     private RemoteEnvelopeCodec() {
     }
@@ -244,26 +266,61 @@ public final class RemoteEnvelopeCodec {
     }
 
     /**
-     * 解析 {@code vagw.rvo.delivery}（snake_case；EX-01 缺失容忍）——保持 JSON 不变。
+     * 解析 {@code vagw.rvo.delivery}（严格 RVO JSON profile，IOV-TSP-DSN-CR-025 §5）。
+     * <p>
+     * 键白名单、精确类型、{@code stage} 条件 presence、{@code outcome} 完整词表与 {@code Key=vin}
+     * 全部在此完成；任何不合规报文抛 {@link IllegalArgumentException}（契约违背，不推进状态）。
      *
-     * @param raw JSON 文本
-     * @return 投递事实命令；{@code vin}/关联键均可为 null（EX-02 场景）
+     * @param raw         UTF-8 JSON 文本
+     * @param kafkaKeyVin Kafka Key（可信 VIN）
+     * @return 投递事实命令
      */
-    public static RemoteDeliveryFactCommand parseDelivery(String raw) {
-        JSONObject node = JSONUtil.parseObj(raw);
-        String originalMessageId = node.getStr("original_message_id");
-        String correlationId = node.getStr("correlation_id");
-        String vin = node.getStr("vin");
-        RemoteDeliveryFactCommand.Stage stage = parseStage(node.getStr("stage"));
-        RemoteDeliveryFactCommand.Outcome outcome = parseDeliveryOutcome(node.getStr("outcome"));
-        String reason = node.getStr("reason");
-        boolean retryable = Boolean.TRUE.equals(node.getBool("retryable"));
-        Long retryAfterMs = node.getLong("retry_after_ms");
-        Instant occurredAt = epochMillisOrIso(node.get("occurred_at_ms"));
-        // EX-01：gateway_trace_id 缺失/null/未知值一律容忍，不参与任何判定
-        String gatewayTraceId = node.getStr("gateway_trace_id");
+    public static RemoteDeliveryFactCommand parseDelivery(String raw, String kafkaKeyVin) {
+        if (StrUtil.isBlank(raw)) {
+            throw new IllegalArgumentException("投递事实报文为空");
+        }
+        String keyVin = kafkaKeyVin == null ? null : kafkaKeyVin.trim();
+        if (StrUtil.isBlank(keyVin)) {
+            throw new IllegalArgumentException("投递事实缺少 Key(VIN)");
+        }
+        JsonNode root;
+        try {
+            root = DELIVERY_JSON.readTree(raw);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("投递事实报文非法 JSON", e);
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("投递事实报文根节点必须为 JSON object");
+        }
+        Iterator<String> names = root.fieldNames();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (!DELIVERY_KEYS.contains(name)) {
+                throw new IllegalArgumentException("投递事实包含未登记键: " + name);
+            }
+        }
+        String vin = requiredText(root, "vin");
+        if (!vin.equals(keyVin)) {
+            throw new IllegalArgumentException("投递事实 vin 与 Kafka Key 不一致");
+        }
+        RemoteDeliveryFactCommand.Stage stage = parseStage(requiredText(root, "stage"));
+        RemoteDeliveryFactCommand.Outcome outcome = parseDeliveryOutcome(requiredText(root, "outcome"));
+        String originalMessageId = parseOriginalMessageId(root, stage);
+        String correlationId = optionalText(root, "correlation_id");
+        String reason = optionalText(root, "reason");
+        if (outcome == RemoteDeliveryFactCommand.Outcome.REJECTED && StrUtil.isBlank(reason)) {
+            throw new IllegalArgumentException("投递事实 OUTCOME_REJECTED 缺少 reason");
+        }
+        boolean retryable = requiredBoolean(root, "retryable");
+        Long retryAfterMs = optionalLong(root, "retry_after_ms");
+        long occurredAtMs = requiredLong(root, "occurred_at_ms");
+        if (occurredAtMs <= 0) {
+            throw new IllegalArgumentException("投递事实 occurred_at_ms 非法: " + occurredAtMs);
+        }
+        // gateway_trace_id 为唯一允许的 JSON 扩展：可缺键/可 null，不参与任何判定
+        String gatewayTraceId = optionalNullableText(root, "gateway_trace_id");
         return new RemoteDeliveryFactCommand(originalMessageId, correlationId, vin, stage, outcome, reason,
-                retryable, retryAfterMs, occurredAt, gatewayTraceId);
+                retryable, retryAfterMs, Instant.ofEpochMilli(occurredAtMs), gatewayTraceId);
     }
 
     /**
@@ -532,19 +589,95 @@ public final class RemoteEnvelopeCodec {
 
     // ------------------------------------------------------------------ JSON 内部映射（delivery/wake 保持）
 
-    private static RemoteDeliveryFactCommand.Stage parseStage(String value) {
-        if (value == null) {
-            throw new IllegalArgumentException("投递事实缺少 stage");
+    // ------------------------------------------------------------------ delivery 严格校验
+
+    private static String parseOriginalMessageId(JsonNode root, RemoteDeliveryFactCommand.Stage stage) {
+        JsonNode node = root.get("original_message_id");
+        if (node == null) {
+            if (stage == RemoteDeliveryFactCommand.Stage.DOWNLINK_RECEIVED) {
+                throw new IllegalArgumentException("投递事实 DOWNLINK_RECEIVED 缺少 original_message_id");
+            }
+            return null;
         }
-        return RemoteDeliveryFactCommand.Stage.valueOf(value);
+        if (!node.isTextual() || StrUtil.isBlank(node.textValue())) {
+            throw new IllegalArgumentException("投递事实 original_message_id 必须为非空字符串（absent 须省键）");
+        }
+        return node.textValue();
+    }
+
+    private static String requiredText(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || !node.isTextual() || StrUtil.isBlank(node.textValue())) {
+            throw new IllegalArgumentException("投递事实缺少/非法 " + field);
+        }
+        return node.textValue();
+    }
+
+    private static String optionalText(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException("投递事实 " + field + " 必须为 JSON string");
+        }
+        return node.textValue();
+    }
+
+    private static String optionalNullableText(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException("投递事实 " + field + " 必须为 JSON string 或 null");
+        }
+        return node.textValue();
+    }
+
+    private static boolean requiredBoolean(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || !node.isBoolean()) {
+            throw new IllegalArgumentException("投递事实 " + field + " 必须为 JSON boolean");
+        }
+        return node.booleanValue();
+    }
+
+    private static long requiredLong(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
+            throw new IllegalArgumentException("投递事实 " + field + " 必须为 int64");
+        }
+        return node.longValue();
+    }
+
+    private static Long optionalLong(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            throw new IllegalArgumentException("投递事实 " + field + " 必须为 int64");
+        }
+        return node.longValue();
+    }
+
+    private static RemoteDeliveryFactCommand.Stage parseStage(String value) {
+        return switch (value) {
+            case "DOWNLINK_RECEIVED" -> RemoteDeliveryFactCommand.Stage.DOWNLINK_RECEIVED;
+            case "WAKE_GATE" -> RemoteDeliveryFactCommand.Stage.WAKE_GATE;
+            case "SESSION_RECOVERY" -> RemoteDeliveryFactCommand.Stage.SESSION_RECOVERY;
+            default -> throw new IllegalArgumentException("投递事实 stage 表外: " + value);
+        };
     }
 
     private static RemoteDeliveryFactCommand.Outcome parseDeliveryOutcome(String value) {
-        if (value == null) {
-            throw new IllegalArgumentException("投递事实缺少 outcome");
-        }
-        String normalized = value.startsWith("OUTCOME_") ? value.substring("OUTCOME_".length()) : value;
-        return RemoteDeliveryFactCommand.Outcome.valueOf(normalized);
+        return switch (value) {
+            case "OUTCOME_ACCEPTED" -> RemoteDeliveryFactCommand.Outcome.ACCEPTED;
+            case "OUTCOME_REJECTED" -> RemoteDeliveryFactCommand.Outcome.REJECTED;
+            case "OUTCOME_UNKNOWN" -> RemoteDeliveryFactCommand.Outcome.UNKNOWN;
+            default -> throw new IllegalArgumentException("投递事实 outcome 表外: " + value);
+        };
     }
 
     private static boolean isNullValue(Object value) {

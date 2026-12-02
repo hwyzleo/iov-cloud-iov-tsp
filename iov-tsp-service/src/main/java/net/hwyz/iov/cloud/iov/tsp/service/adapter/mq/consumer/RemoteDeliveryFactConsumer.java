@@ -18,18 +18,18 @@ import reactor.core.publisher.Mono;
 import reactor.kafka.receiver.ReceiverOptions;
 
 import jakarta.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
 
 /**
- * 技术投递事实消费者（{@code vagw.rvo.delivery}，IOV-TSP-DSN-CR-023 §6.3.1 / §6.3.2）。
+ * 技术投递事实消费者（{@code vagw.rvo.delivery}，IOV-TSP-DSN-CR-025 §7.2）。
  * <p>
- * 宽容契约（<b>不得</b>因下列情况报错/拒收/记 9001）：
+ * 契约（严格 RVO JSON profile，不得双读/自动探测）：
  * <ul>
- *   <li><b>EX-01</b>：{@code gateway_trace_id} 缺失 / null / 未知取值；</li>
- *   <li><b>EX-02</b>：{@code stage ∈ {WAKE_GATE, SESSION_RECOVERY}} 时 {@code original_message_id} 可缺失/null，
- *       该分支只落事件账本（{@code applied=0}），不推进业务态；</li>
- *   <li>该事实只表达网关技术接管/拒绝/离线/未知，<b>不</b>推进为 ACK、成功或已上线。</li>
+ *   <li>Kafka Key 与 value 均按 UTF-8 显式解码；Key 必须存在且与 body {@code vin} 逐字一致；</li>
+ *   <li>键集合/类型/stage 条件 presence/outcome 词表由 {@link RemoteEnvelopeCodec#parseDelivery} 全量校验；</li>
+ *   <li>非法报文仅留痕丢弃，<b>不</b>推进任何业务态；该事实只表达网关技术接管/拒绝/离线/未知。</li>
  * </ul>
  *
  * @author hwyz_leo
@@ -71,17 +71,27 @@ public class RemoteDeliveryFactConsumer {
                 .subscribe();
     }
 
-    private void handle(ConsumerRecord<byte[], byte[]> record) {
-        String raw = record.value() == null ? null : new String(record.value());
+    /**
+     * 处理单条投递事实（包内可见以便契约测试）
+     *
+     * @param record Kafka 记录（Key=VIN，value=UTF-8 JSON）
+     */
+    void handle(ConsumerRecord<byte[], byte[]> record) {
+        String keyVin = record.key() == null ? null : new String(record.key(), StandardCharsets.UTF_8);
+        String raw = record.value() == null ? null : new String(record.value(), StandardCharsets.UTF_8);
         if (StrUtil.isBlank(raw)) {
             log.warn("投递事实报文为空，丢弃: offset={}", record.offset());
             return;
         }
+        if (StrUtil.isBlank(keyVin)) {
+            log.warn("投递事实缺少 Kafka Key(VIN)，丢弃: offset={}", record.offset());
+            return;
+        }
         try {
-            RemoteDeliveryFactCommand fact = RemoteEnvelopeCodec.parseDelivery(raw);
+            RemoteDeliveryFactCommand fact = RemoteEnvelopeCodec.parseDelivery(raw, keyVin);
             operationAppService.applyDeliveryFact(fact);
         } catch (IllegalArgumentException e) {
-            // EX-01/EX-02 容忍已在解析与状态机内实现；到这里的只有真正的契约错误
+            // 非法报文（JSON/键集合/类型/presence/Key=vin）一律 fail-closed：留痕丢弃，不推进状态
             log.warn("投递事实报文非法，丢弃: offset={}, reason={}", record.offset(), e.getMessage());
         } catch (RuntimeException e) {
             log.error("投递事实处理失败（不影响后续消息）: offset={}", record.offset(), e);

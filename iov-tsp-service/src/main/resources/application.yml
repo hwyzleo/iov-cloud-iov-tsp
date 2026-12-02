@@ -180,8 +180,8 @@ tsp:
       #   TSP 用同版 common + proto-rvo 解析（不接受 JSON/自动探测/双读）。
       uplink-topic: vagw.rvo.uplink
       delivery-topic: vagw.rvo.delivery
-      delivery-ex01-tolerated: true
-      delivery-ex02-tolerated: true
+      # value-contract：严格 RVO JSON profile（键白名单/精确类型/stage 条件 presence，Key=vin），
+      #   由 PAR-PROTO registry + 同版 fixtures 定义；不提供 EX 容忍/严格开关。
       # 精确码表（禁码段区间）；缺 2002/9002/9003 → 启动失败
       reason-codes:
         "0": NULL

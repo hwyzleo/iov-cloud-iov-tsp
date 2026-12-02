@@ -304,16 +304,6 @@ public class TspRemoteOperationProperties {
         private boolean ingressEnabled = true;
 
         /**
-         * 投递事实 EX-01 容忍（必须 true）
-         */
-        private boolean deliveryEx01Tolerated = true;
-
-        /**
-         * 投递事实 EX-02 容忍（必须 true）
-         */
-        private boolean deliveryEx02Tolerated = true;
-
-        /**
          * 上行消费组（三个 Topic 共用）
          */
         private String groupId = "iov-tsp-remote-operation";

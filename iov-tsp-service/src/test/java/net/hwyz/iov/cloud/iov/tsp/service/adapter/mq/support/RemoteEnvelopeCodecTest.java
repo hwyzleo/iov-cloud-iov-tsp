@@ -383,12 +383,12 @@ class RemoteEnvelopeCodecTest {
     // ------------------------------------------------------------------ delivery/wake 保持 JSON
 
     @Test
-    @DisplayName("TC024-08 投递事实：EX-01 缺失容忍、EX-02 允许缺 original_message_id、retry_after_ms 可省")
+    @DisplayName("TC024-08 投递事实：trace 缺键容忍、WAKE_GATE 可省 original_message_id、retry_after_ms 可省")
     void parseDeliveryToleratesEx01Ex02() {
         String ex01Missing = "{\"original_message_id\":\"MSG-1\",\"correlation_id\":\"RMT-1\",\"vin\":\""
                 + VIN + "\",\"stage\":\"DOWNLINK_RECEIVED\",\"outcome\":\"OUTCOME_ACCEPTED\","
                 + "\"retryable\":false,\"occurred_at_ms\":1764576781120}";
-        RemoteDeliveryFactCommand accepted = RemoteEnvelopeCodec.parseDelivery(ex01Missing);
+        RemoteDeliveryFactCommand accepted = RemoteEnvelopeCodec.parseDelivery(ex01Missing, VIN);
         assertThat(accepted.gatewayTraceId()).isNull();
         assertThat(accepted.outcome()).isEqualTo(RemoteDeliveryFactCommand.Outcome.ACCEPTED);
         assertThat(accepted.occurredAt()).isEqualTo(Instant.ofEpochMilli(1764576781120L));
@@ -396,7 +396,7 @@ class RemoteEnvelopeCodecTest {
         String ex02 = "{\"correlation_id\":\"RMT-1\",\"vin\":\"" + VIN + "\",\"stage\":\"WAKE_GATE\","
                 + "\"outcome\":\"OUTCOME_REJECTED\",\"reason\":\"WAKE_REJECTED\",\"retryable\":true,"
                 + "\"retry_after_ms\":300000,\"occurred_at_ms\":1764576781120}";
-        RemoteDeliveryFactCommand wakeGate = RemoteEnvelopeCodec.parseDelivery(ex02);
+        RemoteDeliveryFactCommand wakeGate = RemoteEnvelopeCodec.parseDelivery(ex02, VIN);
         assertThat(wakeGate.stage()).isEqualTo(RemoteDeliveryFactCommand.Stage.WAKE_GATE);
         assertThat(wakeGate.originalMessageId()).isNull();
         assertThat(wakeGate.reason()).isEqualTo("WAKE_REJECTED");

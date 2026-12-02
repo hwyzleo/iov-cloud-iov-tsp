@@ -3,15 +3,15 @@ package net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote;
 import java.time.Instant;
 
 /**
- * 技术投递事实（{@code vagw.rvo.delivery}，IOV-TSP-DSN-CR-023 §6.3.1）。
+ * 技术投递事实（{@code vagw.rvo.delivery}，严格 RVO JSON profile，IOV-TSP-DSN-CR-025 §5）。
  * <p>
- * {@code gatewayTraceId}（EX-01）缺键/null/未知取值<b>均不得</b>报错或影响任何判定；
+ * 唯一允许的 JSON 扩展为 {@code gatewayTraceId}（可缺键/可 null，不参与任何判定）；
  * 关联唯一依据是 {@code originalMessageId} + {@code correlationId}。
- * {@code stage=WAKE_GATE/SESSION_RECOVERY} 时 {@code originalMessageId} 可缺失（EX-02），
+ * {@code stage=WAKE_GATE/SESSION_RECOVERY} 时 {@code originalMessageId} 可省键（不得为 null/空串），
  * 该分支只落事件账本、不推进任何业务态。
  *
- * @param originalMessageId 下行 Envelope message_id（EX-02 下可空）
- * @param correlationId     下行 request_id（= operationId，可空）
+ * @param originalMessageId 下行 Envelope message_id（仅 WAKE/SESSION 可省键）
+ * @param correlationId     下行 request_id（= operationId，可省键）
  * @param vin               VIN
  * @param stage             投递阶段
  * @param outcome           投递结论
@@ -19,7 +19,7 @@ import java.time.Instant;
  * @param retryable         是否可重试
  * @param retryAfterMs      建议重试间隔（可空）
  * @param occurredAt        网关生产时刻
- * @param gatewayTraceId    EX-01 网关追踪号（可空，缺失必须容忍）
+ * @param gatewayTraceId    唯一允许的扩展：网关追踪号（可空，不参与任何判定）
  * @author hwyz_leo
  */
 public record RemoteDeliveryFactCommand(String originalMessageId, String correlationId, String vin, Stage stage,

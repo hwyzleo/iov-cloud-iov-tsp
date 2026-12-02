@@ -703,6 +703,91 @@ class RemoteVehicleOperationAppServiceTest {
         verify(operationRepository, never()).update(any());
     }
 
+    // ------------------------------------------------------------------ delivery profile（TC025-04～06）
+
+    @Test
+    @DisplayName("TC025-04 DOWNLINK 缺/空/null original_message_id + 合法 correlation_id：不查库、不写主表、不派生 technicalStatus、不推 UMR")
+    void downlinkWithoutOriginalMessageIdIsContractViolation() {
+        for (String id : java.util.Arrays.asList(null, "", "   ")) {
+            var transition = service.applyDeliveryFact(deliveryFact(id, "RMT-1",
+                    net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage
+                            .DOWNLINK_RECEIVED, "trace-1"));
+
+            assertThat(transition.applied()).isFalse();
+            assertThat(transition.eventType()).isEqualTo(RemoteOperationEventType.DISPATCH_FACT);
+            assertThat(transition.ignoreReason().name()).isEqualTo("CONTRACT_VIOLATION");
+        }
+        verify(operationRepository, never()).findByOperationId(anyString());
+        verify(operationRepository, never()).update(any());
+        verify(eventRepository, never()).append(any());
+        verify(resultPushPort, never()).push(any());
+    }
+
+    @Test
+    @DisplayName("TC025-05 WAKE/SESSION 省键 ID 仅 applied=0；不改 state/wake.state/technicalStatus、不置 SESSION_RESTORED")
+    void observationStagesDoNotAdvanceState() {
+        RemoteOperation op = existingOperation();
+        when(operationRepository.findByOperationId("RMT-1")).thenReturn(Optional.of(op));
+
+        for (net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage stage
+                : net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage.values()) {
+            if (stage == net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage
+                    .DOWNLINK_RECEIVED) {
+                continue;
+            }
+            var transition = service.applyDeliveryFact(deliveryFact(null, "RMT-1", stage, "tr-1"));
+            assertThat(transition.applied()).as(stage.name()).isFalse();
+            assertThat(transition.ignoreReason().name()).as(stage.name()).isEqualTo("WAKE_GATE_OBSERVED");
+        }
+
+        assertThat(op.getState()).isEqualTo(RemoteOperationState.CREATED);
+        assertThat(op.getDispatchTechnicalStatus()).isNull();
+        assertThat(op.getWakeState()).isNull();
+        assertThat(op.getSessionRestoredAt()).isNull();
+        // gateway_trace_id 仅对 DOWNLINK 写入既有运维字段
+        assertThat(op.getGatewayTraceId()).isNull();
+        verify(operationRepository, never()).update(any());
+        verify(resultPushPort, never()).push(any());
+        // 观测事实仍入账（applied=0），但 eventType 不是 SESSION_RESTORED
+        ArgumentCaptor<RemoteOperationEvent> captor = ArgumentCaptor.forClass(RemoteOperationEvent.class);
+        verify(eventRepository, times(2)).append(captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(event -> {
+            assertThat(event.getEventType()).isEqualTo(RemoteOperationEventType.DISPATCH_FACT);
+            assertThat(event.isApplied()).isFalse();
+        });
+    }
+
+    @Test
+    @DisplayName("TC025-06 gateway_trace_id 写既有运维字段，但不参与 source_ref/关联/幂等/业务状态")
+    void gatewayTraceIdIsObservationalOnly() {
+        RemoteOperation op = existingOperation();
+        when(operationRepository.findByOperationId("RMT-1")).thenReturn(Optional.of(op));
+
+        var transition = service.applyDeliveryFact(deliveryFact("MSG-1", "RMT-1",
+                net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage
+                        .DOWNLINK_RECEIVED, "trace-9"));
+
+        assertThat(transition.applied()).isTrue();
+        assertThat(op.getGatewayTraceId()).isEqualTo("trace-9");
+        assertThat(op.getState()).isEqualTo(RemoteOperationState.DISPATCHED);
+        assertThat(op.getDispatchTechnicalStatus().name()).isEqualTo("ACCEPTED");
+        ArgumentCaptor<RemoteOperationEvent> captor = ArgumentCaptor.forClass(RemoteOperationEvent.class);
+        verify(eventRepository).append(captor.capture());
+        assertThat(captor.getValue().getSourceRef()).isEqualTo("MSG-1");
+        assertThat(captor.getValue().getPayloadExcerpt()).doesNotContainKey("gateway_trace_id");
+        verify(operationRepository, times(1)).update(op);
+    }
+
+    private net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand deliveryFact(
+            String originalMessageId, String correlationId,
+            net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Stage stage,
+            String gatewayTraceId) {
+        return new net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand(
+                originalMessageId, correlationId, VIN, stage,
+                net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand.Outcome.ACCEPTED,
+                null, false, null, NOW, gatewayTraceId);
+    }
+
     private RemoteOperation waitingOperation() {
         RemoteOperation op = existingOperation();
         op.setState(RemoteOperationState.WAITING_CONNECTION);
