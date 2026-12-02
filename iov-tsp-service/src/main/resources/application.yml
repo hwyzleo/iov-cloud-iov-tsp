@@ -203,18 +203,50 @@ tsp:
         "9002": RESULT_UNKNOWN
         "9003": VEHICLE_INTERNAL
     field-dictionary:
-      version: vss-fields-1
+      # CR-026：车端字段字典升级为 vss-fields-2（29 个 P0；须与 TBOX-VSS 同源发布）
+      version: vss-fields-2
     capability:
-      version: cap-v1
+      version: cap-v2
       default-operations: [STATE_REFRESH, FIND_VEHICLE]
+      # 29 个 P0 字段（既有 5 项 + CR-026 新增 24 项）；P2 空调三项不加入
       default-fields:
         - LOCK_STATE
         - WINDOW_FRONT_LEFT_POSITION
         - WINDOW_FRONT_RIGHT_POSITION
         - WINDOW_REAR_LEFT_POSITION
         - WINDOW_REAR_RIGHT_POSITION
+        - BATTERY_SOC
+        - FUEL_LEVEL_PERCENT
+        - TOTAL_RANGE
+        - EV_RANGE
+        - DOOR_FRONT_LEFT_LOCK_STATE
+        - DOOR_FRONT_RIGHT_LOCK_STATE
+        - DOOR_REAR_LEFT_LOCK_STATE
+        - DOOR_REAR_RIGHT_LOCK_STATE
+        - DRIVING_STATE
+        - GEAR_STATE
+        - POWER_MODE
+        - CHARGING_STATE
+        - ODOMETER
+        - CHARGE_PORT_DOOR_STATE
+        - FUEL_DOOR_STATE
+        - TIRE_PRESSURE_FRONT_LEFT
+        - TIRE_PRESSURE_FRONT_RIGHT
+        - TIRE_PRESSURE_REAR_LEFT
+        - TIRE_PRESSURE_REAR_RIGHT
+        - LOCATION_LATITUDE
+        - LOCATION_LONGITUDE
+        - LOCATION_ALTITUDE
+        - VEHICLE_HEADING
+        - VEHICLE_SPEED
       unsupported-fields: []
-      required-fields: []
+      # 显式最小必需集（仅原五项）：禁止默认扩成全部 29 项，避免跨车型长期无法 FRESH
+      required-fields:
+        - LOCK_STATE
+        - WINDOW_FRONT_LEFT_POSITION
+        - WINDOW_FRONT_RIGHT_POSITION
+        - WINDOW_REAR_LEFT_POSITION
+        - WINDOW_REAR_RIGHT_POSITION
       models: []
     snapshot:
       read-enabled: true
@@ -222,6 +254,8 @@ tsp:
       field-ttl: PT60S
       min-field-ttl: PT20S
       field-ttl-overrides: {}
+      # CR-026 测试覆盖（V23）：默认关闭；仅 dev/test 开启，同时控制读取合并与 MPT 编辑/清除
+      test-override-enabled: ${TSP_REMOTE_OPERATION_TEST_OVERRIDE_ENABLED:false}
       clock-skew-tolerance: PT5M
     rate-limit:
       enabled: true

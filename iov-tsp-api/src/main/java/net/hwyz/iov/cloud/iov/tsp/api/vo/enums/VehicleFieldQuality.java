@@ -91,6 +91,15 @@ public enum VehicleFieldQuality {
         /**
          * 本车型/本车不支持
          */
-        NOT_SUPPORTED
+        NOT_SUPPORTED,
+
+        /**
+         * 位置信息未获隐私授权（字段级原因码，手机端位置投影专用）。
+         * <p>
+         * IOV-TSP-DSN-CR-026 D026-05：仅用于 {@code LOCATION_LATITUDE/LOCATION_LONGITUDE/
+         * LOCATION_ALTITUDE/VEHICLE_HEADING} 四字段的读侧投影，<b>不是</b> HTTP 业务错误码，
+         * 也不进入车端 wire quality。
+         */
+        PRIVACY_NOT_GRANTED
     }
 }

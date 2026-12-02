@@ -82,9 +82,15 @@ public class RemoteOperationConfiguration {
                 || properties.getFieldDictionary().getVersion().isBlank()) {
             throw new IllegalStateException("tsp.remote-operation.field-dictionary.version must not be blank");
         }
-        log.info("远程车辆操作配置校验通过: capability={}, fieldDictionary={}, fieldTtl={}, createLimit={}, queryLimit={}",
+        log.info("远程车辆操作配置校验通过: capability={}, fieldDictionary={}, fieldTtl={}, createLimit={}, queryLimit={}, "
+                        + "testOverrideEnabled={}",
                 properties.getCapability().getVersion(), properties.getFieldDictionary().getVersion(),
-                snapshot.getFieldTtl(), rateLimit.getCreateLimit(), rateLimit.getQueryLimit());
+                snapshot.getFieldTtl(), rateLimit.getCreateLimit(), rateLimit.getQueryLimit(),
+                snapshot.isTestOverrideEnabled());
+        if (snapshot.isTestOverrideEnabled()) {
+            log.warn("测试覆盖已启用（snapshot.test-override-enabled=true）：仅允许在开发/测试环境使用，"
+                    + "生产必须保持 false（IOV-TSP-DSN-CR-026 §12.6）");
+        }
     }
 
     /**
@@ -169,6 +175,21 @@ public class RemoteOperationConfiguration {
     @Bean
     public FieldValueCodec fieldValueCodec() {
         return new FieldValueCodec();
+    }
+
+    /**
+     * 测试覆盖策略（IOV-TSP-DSN-CR-026 D026-10：整批纯校验、有效字段构造、有效版本）
+     *
+     * @param dictionary       字段字典
+     * @param capabilityPolicy 能力目录策略
+     * @return 策略
+     */
+    @Bean
+    public net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateTestOverridePolicy
+    vehicleStateTestOverridePolicy(VehicleFieldDictionary dictionary,
+                                   RemoteCapabilityCatalogPolicy capabilityPolicy) {
+        return new net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateTestOverridePolicy(
+                dictionary, capabilityPolicy, properties.getSnapshot().getClockSkewTolerance());
     }
 
     /**

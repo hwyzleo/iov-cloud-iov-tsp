@@ -8,10 +8,9 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteOperationState;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteOperationTargetState;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldSource;
-import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleSnapshotOverallQuality;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.PrivacyAuthorizationState;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.CreateRemoteOperationRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.RefreshVehicleStateRequest;
-import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteCapabilityVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteOperationAcceptedVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteOperationDispatchVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteOperationLateResultVo;
@@ -24,6 +23,8 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteOperationWakeVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.VehicleStateFieldVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.VehicleStateSnapshotVo;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.support.RemoteRateLimiter;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.VehicleStateFieldResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.VehicleStateSnapshotResult;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.RemoteOperationErrorCode;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.RemoteOperationConflictException;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.RemoteRateLimitedException;
@@ -33,6 +34,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.common.util.RemoteIdempotencyKey;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.RemoteOperationCanonicalJson;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.RemoteOperationDigestInput;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.RemoteOperationIdGenerator;
+import net.hwyz.iov.cloud.iov.tsp.service.common.util.SensitiveDataMasker;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.VinNormalizer;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteDeliveryFactCommand;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteFieldReport;
@@ -52,6 +54,9 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.port.RemoteOperationDispatchPor
 import net.hwyz.iov.cloud.iov.tsp.service.domain.port.RemoteOperationResultPushPort;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.port.VehicleSessionFactPort;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.port.VehicleWakePort;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.PrivacyAuthorization;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehicleRelation;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.PrivacyAuthorizationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationEventRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationTargetRepository;
@@ -66,6 +71,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleFieldDictionary;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleReasonCodeMapper;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateSnapshotPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspRemoteOperationProperties;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -122,6 +128,13 @@ public class RemoteVehicleOperationAppService {
     private final RemoteRateLimiter rateLimiter;
     private final RemoteOperationClock clock;
     private final VehicleReasonCodeMapper reasonCodeMapper;
+    private final VehicleStateSnapshotQueryAppService snapshotQueryAppService;
+    private final PrivacyAuthorizationRepository privacyAuthorizationRepository;
+
+    /**
+     * 手机端位置隐私授权项（IOV-TSP-DSN-CR-020 目录）
+     */
+    private static final String LOCATION_AUTHORIZATION_ITEM = "GPS_LOCATION";
 
     public RemoteVehicleOperationAppService(TspRemoteOperationProperties properties,
                                             RemoteOperationRequestValidator validator,
@@ -142,7 +155,9 @@ public class RemoteVehicleOperationAppService {
                                             RemoteOperationResultPushPort resultPushPort,
                                             RemoteRateLimiter rateLimiter,
                                             RemoteOperationClock clock,
-                                            VehicleReasonCodeMapper reasonCodeMapper) {
+                                            VehicleReasonCodeMapper reasonCodeMapper,
+                                            VehicleStateSnapshotQueryAppService snapshotQueryAppService,
+                                            PrivacyAuthorizationRepository privacyAuthorizationRepository) {
         this.properties = properties;
         this.validator = validator;
         this.capabilityPolicy = capabilityPolicy;
@@ -163,6 +178,8 @@ public class RemoteVehicleOperationAppService {
         this.rateLimiter = rateLimiter;
         this.clock = clock;
         this.reasonCodeMapper = reasonCodeMapper;
+        this.snapshotQueryAppService = snapshotQueryAppService;
+        this.privacyAuthorizationRepository = privacyAuthorizationRepository;
     }
 
     // ------------------------------------------------------------------ 受理
@@ -292,7 +309,12 @@ public class RemoteVehicleOperationAppService {
     /**
      * 查询云端快照（{@code GET /vehicles/{vin}/status}）。
      * <p>
+     * 固定顺序（IOV-TSP-DSN-CR-026 D026-05）：可信身份 → VIN → read-enabled → 限流 →
+     * <b>当前账号 + VIN 的 ACTIVE 关系（无则 401202，不查/不返回任何快照）</b> → 共享读模型 →
+     * 当前关系周期 {@code GPS_LOCATION=GRANTED} 判定 → 位置四字段隐私投影 → 200。
+     * <p>
      * <b>不创建操作、不下发、不唤醒</b>（TC023-01）；{@code isRealtime} 恒 false。
+     * 授权仓储异常按既有依赖异常 401206 fail-closed（不默认放行位置，也不伪装为未授权）。
      *
      * @param accountId 可信账号
      * @param rawVin    VIN
@@ -307,8 +329,32 @@ public class RemoteVehicleOperationAppService {
         String vin = requireVin(rawVin);
         Instant now = clock.now();
         enforceRateLimit(RemoteRateLimiter.Category.OPERATION_QUERY, accountId, vin, now);
-        List<VehicleStateField> fields = snapshotRepository.findByVin(vin);
-        return toSnapshotVo(vin, fields, now);
+        UserVehicleRelation relation = relationRepository.findActiveByAccountAndVin(accountId, vin)
+                .orElseThrow(() -> new BusinessException(RemoteOperationErrorCode.VEHICLE_OPERATION_NOT_AUTHORIZED));
+        VehicleStateSnapshotResult result = snapshotQueryAppService.read(vin);
+        boolean locationGranted = locationGranted(accountId, vin, relation.getRelationId());
+        return toSnapshotVo(snapshotQueryAppService.withLocationPrivacy(result, locationGranted));
+    }
+
+    /**
+     * 当前关系周期内 {@code GPS_LOCATION} 是否已授权（缺失/DENIED/旧 relationId/逻辑删除均视为未授权）。
+     *
+     * @param accountId  可信账号
+     * @param vin        VIN
+     * @param relationId 当前 ACTIVE 关系周期
+     * @return true 表示已授权
+     */
+    private boolean locationGranted(String accountId, String vin, String relationId) {
+        try {
+            return privacyAuthorizationRepository
+                    .find(accountId, vin, relationId, LOCATION_AUTHORIZATION_ITEM)
+                    .map(authorization -> authorization.getState() == PrivacyAuthorizationState.GRANTED)
+                    .orElse(false);
+        } catch (DataAccessException e) {
+            log.error("位置隐私授权查询失败（fail-closed）: vin={}", SensitiveDataMasker.mask(vin, 3, 4));
+            throw new BusinessException(RemoteOperationErrorCode.REMOTE_CONTROL_DEPENDENCY_UNAVAILABLE,
+                    "隐私授权依赖暂不可用");
+        }
     }
 
     // ------------------------------------------------------------------ 结算与上行
@@ -1065,78 +1111,32 @@ public class RemoteVehicleOperationAppService {
         return missing;
     }
 
-    private VehicleStateSnapshotVo toSnapshotVo(String vin, List<VehicleStateField> fields, Instant now) {
-        Map<String, VehicleStateField> byCode = new LinkedHashMap<>();
-        fields.stream().sorted(Comparator.comparing(VehicleStateField::getFieldCode))
-                .forEach(field -> byCode.put(field.getFieldCode(), field));
-        List<String> codes = new ArrayList<>(capabilityPolicy.supportedFields());
-        capabilityPolicy.unsupportedFields().stream().filter(code -> !codes.contains(code)).forEach(codes::add);
-        byCode.keySet().stream().filter(code -> !codes.contains(code) && dictionary.inDirectory(code))
-                .forEach(codes::add);
-        List<VehicleStateFieldVo> fieldVos = new ArrayList<>(codes.size());
-        for (String code : codes) {
-            fieldVos.add(toFieldVo(code, byCode.get(code), now));
-        }
-        VehicleSnapshotOverallQuality overall = snapshotPolicy.overallQuality(fields,
-                capabilityPolicy.requiredFields(), now);
-        String version = fields.isEmpty() ? null
-                : Optional.ofNullable(fields.get(0).getSnapshotVersion())
-                .orElse(snapshotPolicy.snapshotVersion(vin, fields, now));
+    private VehicleStateSnapshotVo toSnapshotVo(VehicleStateSnapshotResult result) {
+        List<VehicleStateFieldVo> fieldVos = result.getFields().stream().map(this::toFieldVo).toList();
         return VehicleStateSnapshotVo.builder()
-                .vin(vin)
-                .snapshotAt(snapshotPolicy.snapshotAt(fields).orElse(null))
-                .oldestCollectedAt(snapshotPolicy.oldestCollectedAt(fields).orElse(null))
-                .overallQuality(overall)
+                .vin(result.getVin())
+                .snapshotAt(result.getSnapshotAt())
+                .oldestCollectedAt(result.getOldestCollectedAt())
+                .overallQuality(result.getOverallQuality())
                 .isRealtime(false)
-                .snapshotVersion(version)
-                .capabilities(RemoteCapabilityVo.builder()
-                        .version(capabilityPolicy.catalog().version())
-                        .supportedOperations(capabilityPolicy.supportedOperations())
-                        .supportedFields(capabilityPolicy.supportedFields())
-                        .unsupportedFields(capabilityPolicy.unsupportedFields())
-                        .build())
+                .snapshotVersion(result.getSnapshotVersion())
+                .capabilities(result.getCapabilities())
                 .fields(fieldVos)
                 .build();
     }
 
-    private VehicleStateFieldVo toFieldVo(String fieldCode, VehicleStateField field, Instant now) {
-        var code = dictionary.lookup(fieldCode);
-        if (field == null) {
-            boolean unsupported = capabilityPolicy.unsupportedFields().contains(fieldCode);
-            return VehicleStateFieldVo.builder()
-                    .fieldCode(fieldCode)
-                    .value(null)
-                    .valueType(code.map(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode::getValueType)
-                            .orElse(null))
-                    .unit(code.map(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode::getUnit)
-                            .orElse(null))
-                    .quality(unsupported ? VehicleFieldQuality.UNSUPPORTED : VehicleFieldQuality.UNKNOWN)
-                    .source(null)
-                    .quality(unsupported ? VehicleFieldQuality.UNSUPPORTED : VehicleFieldQuality.UNKNOWN)
-                    .collectedAt(null)
-                    .receivedAt(null)
-                    .expiresAt(null)
-                    .reasonCode(unsupported
-                            ? net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality.FieldReasonCode
-                            .NOT_SUPPORTED.name()
-                            : net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality.FieldReasonCode
-                            .NOT_YET_REPORTED.name())
-                    .build();
-        }
-        VehicleFieldQuality displayQuality = snapshotPolicy.displayQuality(field, now);
+    private VehicleStateFieldVo toFieldVo(VehicleStateFieldResult field) {
         return VehicleStateFieldVo.builder()
-                .fieldCode(fieldCode)
-                .value(code.map(fieldCodeEnum -> codec.decode(fieldCodeEnum, field.getValue())).orElse(field.getValue()))
-                .valueType(code.map(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode::getValueType)
-                        .orElse(field.getValueType()))
-                .unit(code.map(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode::getUnit)
-                        .orElse(field.getUnit()))
-                .quality(displayQuality)
+                .fieldCode(field.getFieldCode())
+                .value(field.getValue())
+                .valueType(field.getValueType())
+                .unit(field.getUnit())
+                .quality(field.getQuality())
                 .source(field.getSource())
                 .collectedAt(field.getCollectedAt())
                 .receivedAt(field.getReceivedAt())
                 .expiresAt(field.getExpiresAt())
-                .reasonCode(snapshotPolicy.displayReasonCode(field, now))
+                .reasonCode(field.getReasonCode())
                 .build();
     }
 

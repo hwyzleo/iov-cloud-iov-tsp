@@ -56,6 +56,16 @@ public final class RemoteOperationIdGenerator {
     }
 
     /**
+     * 生成指定前缀的业务 ID（IOV-TSP-DSN-CR-026：审计/覆盖业务号同样使用 26 位 ULID）。
+     *
+     * @param prefix 业务前缀（如 VSQ/VSE）
+     * @return {@code prefix} + 26 位 ULID
+     */
+    public static String nextId(String prefix) {
+        return prefix + ulid(System.currentTimeMillis());
+    }
+
+    /**
      * 生成指定时刻的 ULID（测试可用固定时刻）。
      *
      * @param epochMillis 毫秒时刻

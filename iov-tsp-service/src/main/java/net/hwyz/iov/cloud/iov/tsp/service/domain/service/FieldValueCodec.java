@@ -6,12 +6,16 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldValueType;
 import java.math.BigDecimal;
 
 /**
- * 字段值编解码（IOV-TSP-DSN-CR-023 §3.4 / §6.4，<b>单点</b>转换）。
+ * 字段值编解码（IOV-TSP-DSN-CR-023 §3.4 / §6.4 + IOV-TSP-DSN-CR-026 D026-03，<b>单点</b>转换）。
  * <p>
  * 「车端内码 → 云端受控表示」只在本类发生：{@code LOCK_STATE} {@code 1→LOCKED}/{@code 2→UNLOCKED}、
- * 车窗 {@code 0..100}、温度 {@code raw/10}（一位小数摄氏度）。转换未命中 →
+ * 四窗 {@code 0..100}、续航/里程/车速/海拔/朝向 {@code raw/10} 一位小数、经纬度 {@code raw/1e6}
+ * 最多六位小数、枚举按 {@code 1..n} 映射（0/表外/负值为未知内码）。转换未命中 →
  * {@code value=null, quality=UNKNOWN, reasonCode=INVALID}（不猜、不透原值）。
- * 车端内码与 0.1℃ 原值<b>禁止</b>出现在对客 JSON / 日志 / 摘录的其它键中。
+ * <p>
+ * 取值域（枚举字面量、小数位、上下限）统一登记在 {@link VehicleFieldValueDomain}，
+ * 车端上报与 MPT 测试覆盖校验共用，禁止两处各写一套。
+ * 车端内码与缩放整数<b>禁止</b>出现在对客 JSON / 日志 / 摘录的其它键中。
  *
  * @author hwyz_leo
  */
@@ -28,16 +32,7 @@ public class FieldValueCodec {
         if (code == null || rawValue == null) {
             return null;
         }
-        long raw = rawValue;
-        return switch (code) {
-            case LOCK_STATE -> raw == 1L ? "LOCKED" : raw == 2L ? "UNLOCKED" : null;
-            case WINDOW_FRONT_LEFT_POSITION, WINDOW_FRONT_RIGHT_POSITION, WINDOW_REAR_LEFT_POSITION,
-                 WINDOW_REAR_RIGHT_POSITION -> raw >= 0 && raw <= 100 ? Long.toString(raw) : null;
-            case CLIMATE_TARGET_TEMP, CLIMATE_CABIN_TEMP -> raw >= 160 && raw <= 300
-                    ? BigDecimal.valueOf(raw, 1).stripTrailingZeros().toPlainString() : null;
-            // CLIMATE_STATE：枚举以 vss-fields-1 为准，P2 实施前定稿 → 未定稿前一律不可映射
-            case CLIMATE_STATE -> null;
-        };
+        return VehicleFieldValueDomain.encodeWire(code, rawValue);
     }
 
     /**

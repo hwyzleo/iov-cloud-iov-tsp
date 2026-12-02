@@ -29,9 +29,11 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.port.VehicleWakePort;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationEventRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.RemoteOperationTargetRepository;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.PrivacyAuthorizationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehicleRelationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.VehicleStateSnapshotLogRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.VehicleStateSnapshotRepository;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.VehicleStateTestOverrideRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.FieldValueCodec;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.RemoteCapabilityCatalogPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.RemoteOperationRequestValidator;
@@ -39,6 +41,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.service.RemoteOperationStateMac
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleFieldDictionary;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleReasonCodeMapper;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateSnapshotPolicy;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateTestOverridePolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspRemoteOperationProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -111,6 +114,10 @@ class RemoteVehicleOperationAppServiceTest {
 
     private RemoteRateLimiter rateLimiter;
 
+    private VehicleStateTestOverrideRepository testOverrideRepository;
+
+    private PrivacyAuthorizationRepository privacyAuthorizationRepository;
+
     private RemoteVehicleOperationAppService service;
 
     @BeforeEach
@@ -143,19 +150,29 @@ class RemoteVehicleOperationAppServiceTest {
         when(sessionFactPort.query(anyString())).thenReturn(VehicleSessionFactPort.SessionFact.unknown());
         when(dispatchPort.dispatch(any())).thenReturn(RemoteOperationDispatchPort.DispatchResult
                 .channelNotRegistered("MSG-X", NOW));
+        testOverrideRepository = mock(VehicleStateTestOverrideRepository.class);
+        privacyAuthorizationRepository = mock(PrivacyAuthorizationRepository.class);
         doAnswer(invocation -> {
             RemoteOperation operation = invocation.getArgument(0);
             operation.setId(1L);
             return null;
         }).when(operationRepository).insert(any());
+        VehicleStateSnapshotPolicy snapshotPolicy = new VehicleStateSnapshotPolicy(dictionary, Duration.ofMinutes(5));
+        RemoteOperationClock clock = new RemoteOperationClock(Clock.fixed(NOW, ZoneOffset.UTC));
+        FieldValueCodec codec = new FieldValueCodec();
+        VehicleStateSnapshotQueryAppService snapshotQueryAppService = new VehicleStateSnapshotQueryAppService(
+                properties, catalogPolicy, dictionary, codec, snapshotPolicy,
+                new VehicleStateTestOverridePolicy(dictionary, catalogPolicy, Duration.ofMinutes(5)),
+                snapshotRepository, testOverrideRepository, clock);
         service = new RemoteVehicleOperationAppService(properties,
                 new RemoteOperationRequestValidator(catalogPolicy, 8, 32), catalogPolicy,
                 new RemoteOperationStateMachine(new VehicleReasonCodeMapper()),
-                new VehicleStateSnapshotPolicy(dictionary, Duration.ofMinutes(5)), dictionary,
-                new FieldValueCodec(), operationRepository, eventRepository, targetRepository,
+                snapshotPolicy, dictionary,
+                codec, operationRepository, eventRepository, targetRepository,
                 snapshotRepository, snapshotLogRepository, relationRepository, sessionFactPort, wakePort,
                 dispatchPort, resultPushPort, rateLimiter,
-                new RemoteOperationClock(Clock.fixed(NOW, ZoneOffset.UTC)), new VehicleReasonCodeMapper());
+                clock, new VehicleReasonCodeMapper(), snapshotQueryAppService,
+                privacyAuthorizationRepository);
     }
 
     @Test

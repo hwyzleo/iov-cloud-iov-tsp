@@ -10,10 +10,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 车辆状态字段目录（IOV-TSP-DSN-CR-023 §3.4，`vss-fields-1` 云端投影）。
+ * 车辆状态字段目录（IOV-TSP-DSN-CR-023 §3.4 / IOV-TSP-DSN-CR-026 D026-03，`vss-fields-2` 云端投影）。
  * <p>
- * 字段码权威在 TBOX-VSS 字段字典；云端只做<b>受控表示</b>：枚举出字符串、温度出一位小数摄氏度。
- * 目录外字段码一律视为不支持（不动态扩展返回）；本期不含车外温度/空气质量/胎压/胎温。
+ * 字段码权威在 TBOX-VSS 字段字典；云端只做<b>受控表示</b>：枚举出字符串、定点数出工程单位小数。
+ * 目录外字段码一律视为不支持（不动态扩展返回）。
+ * <p>
+ * CR-026 起 P0 共 <b>29</b> 项（既有 5 项 + 新增 24 项），P2 空调三项仍为占位（不解冻）；
+ * 目录合计 32 项，与 {@code max-requested-fields=32} 对齐。
+ * 本期仍不含车外温度、空气质量、胎温、车门开闭与历史轨迹。
  *
  * @author hwyz_leo
  */
@@ -46,8 +50,144 @@ public enum RemoteVehicleFieldCode {
      */
     WINDOW_REAR_RIGHT_POSITION(VehicleFieldValueType.INT, "PERCENT", RemoteOperationPhase.P0),
 
+    // ---------------------------------------------------------------- 能源（CR-026 新增）
+
     /**
-     * 空调状态（枚举以 vss-fields-1 为准，P2 实施前定稿）
+     * 动力电池荷电状态（wire 0..100）
+     */
+    BATTERY_SOC(VehicleFieldValueType.INT, "PERCENT", RemoteOperationPhase.P0),
+
+    /**
+     * 燃油液位百分比（wire 0..100）
+     */
+    FUEL_LEVEL_PERCENT(VehicleFieldValueType.INT, "PERCENT", RemoteOperationPhase.P0),
+
+    /**
+     * 总续航（wire 0.1km 定点整数）
+     */
+    TOTAL_RANGE(VehicleFieldValueType.DECIMAL, "KILOMETER", RemoteOperationPhase.P0),
+
+    /**
+     * 纯电续航（wire 0.1km 定点整数）
+     */
+    EV_RANGE(VehicleFieldValueType.DECIMAL, "KILOMETER", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 四门锁（独立车端事实）
+
+    /**
+     * 左前门锁状态（wire 1/2）
+     */
+    DOOR_FRONT_LEFT_LOCK_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 右前门锁状态（wire 1/2）
+     */
+    DOOR_FRONT_RIGHT_LOCK_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 左后门锁状态（wire 1/2）
+     */
+    DOOR_REAR_LEFT_LOCK_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 右后门锁状态（wire 1/2）
+     */
+    DOOR_REAR_RIGHT_LOCK_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 行驶与充电
+
+    /**
+     * 行驶状态（wire 1/2）
+     */
+    DRIVING_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 挡位（wire 1..5）
+     */
+    GEAR_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 电源模式（wire 1..4）
+     */
+    POWER_MODE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 充电状态（wire 1..4）
+     */
+    CHARGING_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 里程（wire 0.1km 定点整数）
+     */
+    ODOMETER(VehicleFieldValueType.DECIMAL, "KILOMETER", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 盖体
+
+    /**
+     * 充电口盖状态（wire 1/2）
+     */
+    CHARGE_PORT_DOOR_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    /**
+     * 燃油加注口盖状态（wire 1/2）
+     */
+    FUEL_DOOR_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 轮胎
+
+    /**
+     * 左前胎压（wire kPa 整数）
+     */
+    TIRE_PRESSURE_FRONT_LEFT(VehicleFieldValueType.INT, "KPA", RemoteOperationPhase.P0),
+
+    /**
+     * 右前胎压（wire kPa 整数）
+     */
+    TIRE_PRESSURE_FRONT_RIGHT(VehicleFieldValueType.INT, "KPA", RemoteOperationPhase.P0),
+
+    /**
+     * 左后胎压（wire kPa 整数）
+     */
+    TIRE_PRESSURE_REAR_LEFT(VehicleFieldValueType.INT, "KPA", RemoteOperationPhase.P0),
+
+    /**
+     * 右后胎压（wire kPa 整数）
+     */
+    TIRE_PRESSURE_REAR_RIGHT(VehicleFieldValueType.INT, "KPA", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 位置（手机端受隐私授权门禁）
+
+    /**
+     * 纬度（wire 微度整数）
+     */
+    LOCATION_LATITUDE(VehicleFieldValueType.DECIMAL, "DEGREE", RemoteOperationPhase.P0),
+
+    /**
+     * 经度（wire 微度整数）
+     */
+    LOCATION_LONGITUDE(VehicleFieldValueType.DECIMAL, "DEGREE", RemoteOperationPhase.P0),
+
+    /**
+     * 海拔（wire 0.1m 定点整数，允许负值）
+     */
+    LOCATION_ALTITUDE(VehicleFieldValueType.DECIMAL, "METER", RemoteOperationPhase.P0),
+
+    /**
+     * 车头方向（wire 0.1° 整数 0..3599，正北 0° 顺时针）
+     */
+    VEHICLE_HEADING(VehicleFieldValueType.DECIMAL, "DEGREE", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 车速
+
+    /**
+     * 车速（wire 0.1km/h 定点整数）
+     */
+    VEHICLE_SPEED(VehicleFieldValueType.DECIMAL, "KILOMETER_PER_HOUR", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- P2 占位（本期不解冻）
+
+    /**
+     * 空调状态（枚举以 vss-fields-2 为准，P2 实施前定稿）
      */
     CLIMATE_STATE(VehicleFieldValueType.ENUM, null, RemoteOperationPhase.P2),
 

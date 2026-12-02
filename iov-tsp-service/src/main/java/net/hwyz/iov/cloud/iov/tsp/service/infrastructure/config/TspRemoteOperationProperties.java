@@ -336,9 +336,9 @@ public class TspRemoteOperationProperties {
     public static class FieldDictionary {
 
         /**
-         * 字典版本（vss-fields-1）
+         * 字典版本（vss-fields-1 → CR-026 起 vss-fields-2）
          */
-        private String version = "vss-fields-1";
+        private String version = "vss-fields-2";
     }
 
     /**
@@ -349,9 +349,9 @@ public class TspRemoteOperationProperties {
     public static class Capability {
 
         /**
-         * 目录版本
+         * 目录版本（cap-v1 → CR-026 起 cap-v2）
          */
-        private String version = "cap-v1";
+        private String version = "cap-v2";
 
         /**
          * 默认支持操作（P0）
@@ -359,11 +359,20 @@ public class TspRemoteOperationProperties {
         private List<String> defaultOperations = new ArrayList<>(List.of("STATE_REFRESH", "FIND_VEHICLE"));
 
         /**
-         * 默认支持字段（P0）
+         * 默认支持字段（P0，CR-026 起 29 项：既有 5 项 + 新增 24 项；P2 空调三项不加入）
          */
         private List<String> defaultFields = new ArrayList<>(List.of("LOCK_STATE",
                 "WINDOW_FRONT_LEFT_POSITION", "WINDOW_FRONT_RIGHT_POSITION",
-                "WINDOW_REAR_LEFT_POSITION", "WINDOW_REAR_RIGHT_POSITION"));
+                "WINDOW_REAR_LEFT_POSITION", "WINDOW_REAR_RIGHT_POSITION",
+                "BATTERY_SOC", "FUEL_LEVEL_PERCENT", "TOTAL_RANGE", "EV_RANGE",
+                "DOOR_FRONT_LEFT_LOCK_STATE", "DOOR_FRONT_RIGHT_LOCK_STATE",
+                "DOOR_REAR_LEFT_LOCK_STATE", "DOOR_REAR_RIGHT_LOCK_STATE",
+                "DRIVING_STATE", "GEAR_STATE", "POWER_MODE", "CHARGING_STATE", "ODOMETER",
+                "CHARGE_PORT_DOOR_STATE", "FUEL_DOOR_STATE",
+                "TIRE_PRESSURE_FRONT_LEFT", "TIRE_PRESSURE_FRONT_RIGHT",
+                "TIRE_PRESSURE_REAR_LEFT", "TIRE_PRESSURE_REAR_RIGHT",
+                "LOCATION_LATITUDE", "LOCATION_LONGITUDE", "LOCATION_ALTITUDE", "VEHICLE_HEADING",
+                "VEHICLE_SPEED"));
 
         /**
          * 车型枚举但本车不支持字段
@@ -412,6 +421,14 @@ public class TspRemoteOperationProperties {
          * 时钟偏移容差
          */
         private Duration clockSkewTolerance = Duration.ofMinutes(5);
+
+        /**
+         * 测试覆盖开关（IOV-TSP-DSN-CR-026 D026-10 §12.6）。
+         * <p>
+         * 默认 <b>false</b>：同时控制「读取是否合并 V23」与「MPT 编辑/清除入口」。
+         * 仅 dev/test 开启；生产必须保持 false。关闭后已有覆盖数据立即失效但保留。
+         */
+        private boolean testOverrideEnabled = false;
     }
 
     /**
