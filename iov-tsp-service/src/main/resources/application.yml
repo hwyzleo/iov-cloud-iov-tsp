@@ -18,6 +18,14 @@ spring:
           vmdVehicleActivationClient:
             connect-timeout: ${TSP_VMD_ACTIVATION_CONNECT_TIMEOUT_MS:500}
             read-timeout: ${TSP_VMD_ACTIVATION_READ_TIMEOUT_MS:2000}
+          # IOV-TSP-DSN-CR-023 v0.10：EDD-UMR 结果触达（§6.6 J4；2xx 仅表示受理，TSP 不重试）
+          umrNotificationClient:
+            connect-timeout: ${TSP_UMR_PUSH_CONNECT_TIMEOUT_MS:500}
+            read-timeout: ${TSP_UMR_PUSH_READ_TIMEOUT_MS:2000}
+          # IOV-TSP-DSN-CR-023 §6.1：VAGW 会话事实查询面（查询面/过渡，超时 2s，失败→UNKNOWN）
+          vagwVehicleSessionClient:
+            connect-timeout: ${VAGW_SESSION_CONNECT_TIMEOUT_MS:500}
+            read-timeout: ${VAGW_SESSION_READ_TIMEOUT_MS:2000}
 
 tsp:
   # VIAM 安全投影消费（IOV-TSP-DSN-CR-016）：默认关闭，旧 TSP 安全写链停用（联合切换）后启用。
@@ -110,6 +118,116 @@ tsp:
     export-max-rows: 10000
     default-page-size: 20
     max-page-size: 200
+  # 远程车辆操作（IOV-TSP-DSN-CR-023 §12.2）：P0 仅 STATE_REFRESH / FIND_VEHICLE；
+  # P1（LOCK/UNLOCK/WINDOW_x）/P2（CLIMATE_x）保留枚举与结构，能力目录默认不启用（受理 401203）。
+  # 启动期守卫：field-ttl < min-field-ttl / dispatch.topic != tsp.rvo.downlink /
+  #            wake.request-topic != tsp.rvo.wake / session-fact.event-enabled=true / 限流阈值<=0 → 启动失败。
+  remote-operation:
+    enabled: ${TSP_REMOTE_OPERATION_ENABLED:true}
+    api:
+      idempotency-retention: P1DT3M
+      max-targets: 8
+      max-requested-fields: 32
+    operation:
+      ttl: PT3M
+      dispatch-timeout: PT15S
+      ack-timeout: PT30S
+      result-timeout: PT60S
+      wake-wait-timeout: PT45S
+      retry-limit: 0
+      settle-scan-batch-size: 200
+      settle-scan-interval-ms: 5000
+    wake:
+      # 唤醒通道：KAFKA → 生产 tsp.rvo.wake（Topic 已登记）；受理结论只认 vagw.rvo.wake 事实。
+      # 本期 VAGW 通道仅 NONE/STUB，故默认关闭（离线直接 FAILED/WAKE_NOT_SUPPORTED）；通道就绪后置 true。
+      enabled: ${TSP_REMOTE_OPERATION_WAKE_ENABLED:false}
+      adapter: ${TSP_REMOTE_OPERATION_WAKE_ADAPTER:KAFKA}
+      request-topic: tsp.rvo.wake
+      fact-topic: vagw.rvo.wake
+      default-timeout-seconds: 45
+      merge-window-ms: 3000
+      idempotency-ttl: PT10M
+    session-fact:
+      # STUB → 恒 UNKNOWN（不唤醒、直接投递）；VAGW → 调 GET /v1/vehicles/{vin}/status（查询面/过渡，唯一判据）
+      adapter: ${TSP_REMOTE_OPERATION_SESSION_FACT_ADAPTER:STUB}
+      # 空 → 走服务发现 edd-vagw；否则按显式地址
+      vagw-base-url: ${VAGW_BASE_URL:}
+      mode: POLL
+      # 本期 TSP 不消费 vagw.session.recovered（缺失不得判离线）
+      event-enabled: false
+      vagw-status-path: /v1/vehicles/{vin}/status
+      poll-interval: PT3S
+      # 唤醒等待期（WAITING_CONNECTION）轮询任务的调度间隔（RemoteOperationSessionPollJob）
+      poll-interval-ms: ${TSP_REMOTE_OPERATION_SESSION_POLL_INTERVAL_MS:3000}
+      timeout: PT2S
+    dispatch:
+      # KAFKA → 生产 tsp.rvo.downlink（Topic 已登记，VAGW 消费组 edd-vagw-rvo-downlink）；STUB → 只记录不投递
+      adapter: ${TSP_REMOTE_OPERATION_DISPATCH_ADAPTER:KAFKA}
+      send-timeout-ms: ${TSP_REMOTE_OPERATION_DISPATCH_SEND_TIMEOUT_MS:2000}
+      topic: tsp.rvo.downlink
+      key: vin
+      service: vehicle.rvo
+      protocol-version: rvo-v1
+    result:
+      # 上行消费总开关（回滚：须与受理同时停用）
+      ingress-enabled: ${TSP_REMOTE_OPERATION_INGRESS_ENABLED:true}
+      # 三个 rvo Topic 共用同一消费组（Topic 已在 FW-KAFKA 目录登记）
+      group-id: ${TSP_REMOTE_OPERATION_GROUP_ID:iov-tsp-remote-operation}
+      uplink-topic: vagw.rvo.uplink
+      delivery-topic: vagw.rvo.delivery
+      delivery-ex01-tolerated: true
+      delivery-ex02-tolerated: true
+      # 精确码表（禁码段区间）；缺 2002/9002/9003 → 启动失败
+      reason-codes:
+        "0": NULL
+        "1004": VEHICLE_PARAM_INVALID
+        "2002": VEHICLE_OPERATION_EXPIRED
+        "2003": VEHICLE_IDEMPOTENCY_REJECTED
+        "3001": CAPABILITY_MISMATCH
+        "3002": CAPABILITY_MISMATCH
+        "3003": CAPABILITY_MISMATCH
+        "4001": VEHICLE_SAFETY_REJECTED
+        "4002": VEHICLE_SAFETY_REJECTED
+        "4003": VEHICLE_SAFETY_REJECTED
+        "4004": VEHICLE_SAFETY_REJECTED
+        "5001": VEHICLE_BUSY
+        "5002": VEHICLE_EXEC_FAILED
+        "5003": VEHICLE_INTERNAL
+        "5004": VEHICLE_CONTROLLER_SLEEPING
+        "9001": VEHICLE_INTERNAL
+        "9002": RESULT_UNKNOWN
+        "9003": VEHICLE_INTERNAL
+    field-dictionary:
+      version: vss-fields-1
+    capability:
+      version: cap-v1
+      default-operations: [STATE_REFRESH, FIND_VEHICLE]
+      default-fields:
+        - LOCK_STATE
+        - WINDOW_FRONT_LEFT_POSITION
+        - WINDOW_FRONT_RIGHT_POSITION
+        - WINDOW_REAR_LEFT_POSITION
+        - WINDOW_REAR_RIGHT_POSITION
+      unsupported-fields: []
+      required-fields: []
+      models: []
+    snapshot:
+      read-enabled: true
+      # 云端展示新鲜度（≈6× 车端 10s 上报周期）；不得采用车端 3–5s TTL
+      field-ttl: PT60S
+      min-field-ttl: PT20S
+      field-ttl-overrides: {}
+      clock-skew-tolerance: PT5M
+    rate-limit:
+      enabled: true
+      window: PT60S
+      create-limit: 10
+      query-limit: 60
+      fail-open-on-store-error: true
+    # 结果触达（IOV-TSP-DSN-CR-023 v0.10 §6.6 J4）：终态落库后投递一次；
+    # false → 终态不调用 UMR 也不写 RESULT_PUSH（回滚开关，不影响操作事实）。
+    push:
+      enabled: ${TSP_REMOTE_OPERATION_PUSH_ENABLED:true}
 
 mybatis-plus:
   type-aliases-package: net.hwyz.iov.cloud.iov.tsp.service.infrastructure.persistence.po
