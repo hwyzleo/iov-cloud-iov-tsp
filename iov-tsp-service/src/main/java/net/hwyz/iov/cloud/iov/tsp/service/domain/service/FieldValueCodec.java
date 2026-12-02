@@ -18,26 +18,23 @@ import java.math.BigDecimal;
 public class FieldValueCodec {
 
     /**
-     * 编码（车端原始 int → 受控表示字符串）
+     * 编码（车端原始 int64 → 受控表示字符串）
      *
      * @param code     字段码
-     * @param rawValue 车端原始值
+     * @param rawValue 车端原始值（int64 原值）
      * @return 受控表示；无法映射返回 null
      */
-    public String encode(RemoteVehicleFieldCode code, Integer rawValue) {
+    public String encode(RemoteVehicleFieldCode code, Long rawValue) {
         if (code == null || rawValue == null) {
             return null;
         }
+        long raw = rawValue;
         return switch (code) {
-            case LOCK_STATE -> switch (rawValue) {
-                case 1 -> "LOCKED";
-                case 2 -> "UNLOCKED";
-                default -> null;
-            };
+            case LOCK_STATE -> raw == 1L ? "LOCKED" : raw == 2L ? "UNLOCKED" : null;
             case WINDOW_FRONT_LEFT_POSITION, WINDOW_FRONT_RIGHT_POSITION, WINDOW_REAR_LEFT_POSITION,
-                 WINDOW_REAR_RIGHT_POSITION -> rawValue >= 0 && rawValue <= 100 ? Integer.toString(rawValue) : null;
-            case CLIMATE_TARGET_TEMP, CLIMATE_CABIN_TEMP -> rawValue >= 160 && rawValue <= 300
-                    ? BigDecimal.valueOf(rawValue, 1).stripTrailingZeros().toPlainString() : null;
+                 WINDOW_REAR_RIGHT_POSITION -> raw >= 0 && raw <= 100 ? Long.toString(raw) : null;
+            case CLIMATE_TARGET_TEMP, CLIMATE_CABIN_TEMP -> raw >= 160 && raw <= 300
+                    ? BigDecimal.valueOf(raw, 1).stripTrailingZeros().toPlainString() : null;
             // CLIMATE_STATE：枚举以 vss-fields-1 为准，P2 实施前定稿 → 未定稿前一律不可映射
             case CLIMATE_STATE -> null;
         };

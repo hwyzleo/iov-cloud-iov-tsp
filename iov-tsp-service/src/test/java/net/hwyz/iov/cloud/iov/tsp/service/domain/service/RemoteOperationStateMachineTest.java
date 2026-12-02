@@ -139,7 +139,7 @@ class RemoteOperationStateMachineTest {
     @DisplayName("Result{UNKNOWN} → TIMED_OUT + RESULT_UNKNOWN（outcome 对外保持 null）")
     void explicitUnknownResult() {
         RemoteOperation op = executing();
-        RemoteOperationTransition transition = stateMachine.applyResult(op, "UNKNOWN", 9002, T0.plusSeconds(20),
+        RemoteOperationTransition transition = stateMachine.applyResult(op, "UNKNOWN", 9002L, T0.plusSeconds(20),
                 T0.plusSeconds(21));
         assertThat(transition.applied()).isTrue();
         assertThat(op.getState()).isEqualTo(RemoteOperationState.TIMED_OUT);
@@ -152,11 +152,11 @@ class RemoteOperationStateMachineTest {
     @DisplayName("迟到结果：TIMED_OUT 后到达的可信 Result 只写 lateResult，不改写 state/stateChangedAt")
     void lateResultDoesNotRewriteState() {
         RemoteOperation op = executing();
-        stateMachine.applyResult(op, "UNKNOWN", 9002, T0.plusSeconds(20), T0.plusSeconds(21));
+        stateMachine.applyResult(op, "UNKNOWN", 9002L, T0.plusSeconds(20), T0.plusSeconds(21));
         RemoteOperationState stateBefore = op.getState();
         Instant changedAtBefore = op.getStateChangedAt();
 
-        RemoteOperationTransition late = stateMachine.applyResult(op, "PARTIAL", 4001, T0.plusSeconds(30),
+        RemoteOperationTransition late = stateMachine.applyResult(op, "PARTIAL", 4001L, T0.plusSeconds(30),
                 T0.plusSeconds(31));
         assertThat(late.applied()).isTrue();
         assertThat(late.eventType()).isEqualTo(RemoteOperationEventType.LATE_RESULT);
@@ -170,7 +170,7 @@ class RemoteOperationStateMachineTest {
     @DisplayName("PARTIAL 只由 Result.outcome=PARTIAL 表达，并逐码映射受控 reasonCode")
     void partialResultWithMappedReason() {
         RemoteOperation op = executing();
-        stateMachine.applyResult(op, "PARTIAL", 4002, T0.plusSeconds(20), T0.plusSeconds(21));
+        stateMachine.applyResult(op, "PARTIAL", 4002L, T0.plusSeconds(20), T0.plusSeconds(21));
         assertThat(op.getState()).isEqualTo(RemoteOperationState.PARTIAL);
         assertThat(op.getReasonCode()).isEqualTo(RemoteOperationReasonCode.VEHICLE_SAFETY_REJECTED);
         assertThat(op.getVehicleReasonCode()).isEqualTo(4002L);
@@ -180,7 +180,7 @@ class RemoteOperationStateMachineTest {
     @DisplayName("Result 到达 CREATED（迁移表不允许）→ applied=0 STATE_NOT_ADVANCEABLE")
     void resultNotAdvanceableFromCreated() {
         RemoteOperation op = created();
-        RemoteOperationTransition transition = stateMachine.applyResult(op, "SUCCEEDED", 0, T0, T0.plusSeconds(1));
+        RemoteOperationTransition transition = stateMachine.applyResult(op, "SUCCEEDED", 0L, T0, T0.plusSeconds(1));
         assertThat(transition.applied()).isFalse();
         assertThat(transition.ignoreReason()).isEqualTo(RemoteOperationIgnoreReason.STATE_NOT_ADVANCEABLE);
         assertThat(op.getState()).isEqualTo(RemoteOperationState.CREATED);
@@ -285,7 +285,7 @@ class RemoteOperationStateMachineTest {
         RemoteOperation op = executing();
         assertThat(List.of(RemoteOperationState.SUCCEEDED, RemoteOperationState.PARTIAL,
                 RemoteOperationState.FAILED, RemoteOperationState.TIMED_OUT)).contains(RemoteOperationState.TIMED_OUT);
-        stateMachine.applyResult(op, "SUCCEEDED", 0, T0.plusSeconds(20), T0.plusSeconds(21));
+        stateMachine.applyResult(op, "SUCCEEDED", 0L, T0.plusSeconds(20), T0.plusSeconds(21));
         assertThat(op.getState()).isEqualTo(RemoteOperationState.SUCCEEDED);
         assertThat(op.getReasonCode()).isNull();
     }

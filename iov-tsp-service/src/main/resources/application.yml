@@ -162,6 +162,9 @@ tsp:
       timeout: PT2S
     dispatch:
       # KAFKA → 生产 tsp.rvo.downlink（Topic 已登记，VAGW 消费组 edd-vagw-rvo-downlink）；STUB → 只记录不投递
+      # value-contract: vehicle.common.v1.VehicleMessageEnvelope Protobuf bytes
+      #   （Envelope.payload 为同版 vehicle.rvo.v1.RemoteOperationRequest bytes，IOV-TSP-DSN-CR-024 §14.5）
+      # 不引入 json-enabled/protobuf-enabled/auto-detect/dual-read/双写开关。
       adapter: ${TSP_REMOTE_OPERATION_DISPATCH_ADAPTER:KAFKA}
       send-timeout-ms: ${TSP_REMOTE_OPERATION_DISPATCH_SEND_TIMEOUT_MS:2000}
       topic: tsp.rvo.downlink
@@ -173,6 +176,8 @@ tsp:
       ingress-enabled: ${TSP_REMOTE_OPERATION_INGRESS_ENABLED:true}
       # 三个 rvo Topic 共用同一消费组（Topic 已在 FW-KAFKA 目录登记）
       group-id: ${TSP_REMOTE_OPERATION_GROUP_ID:iov-tsp-remote-operation}
+      # 上行 value-contract：VAGW 原样生产的 common Envelope Protobuf bytes，
+      #   TSP 用同版 common + proto-rvo 解析（不接受 JSON/自动探测/双读）。
       uplink-topic: vagw.rvo.uplink
       delivery-topic: vagw.rvo.delivery
       delivery-ex01-tolerated: true

@@ -439,7 +439,7 @@ class RemoteVehicleOperationAppServiceTest {
                 .messageId("MSG-1").operationId("RMT-1").vin(VIN)
                 .payloadType(net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote
                         .RemoteUplinkCommand.PayloadType.REMOTE_OPERATION_RESULT)
-                .outcome("UNKNOWN").vehicleReasonCode(9002).occurredAt(NOW).receivedAt(NOW).build());
+                .outcome("UNKNOWN").vehicleReasonCode(9002L).occurredAt(NOW).receivedAt(NOW).build());
         assertThat(op.getState()).isEqualTo(RemoteOperationState.TIMED_OUT);
         assertThat(op.getReasonCode().name()).isEqualTo("RESULT_UNKNOWN");
 
@@ -452,7 +452,7 @@ class RemoteVehicleOperationAppServiceTest {
                 .messageId("MSG-2").operationId("RMT-1").vin(VIN)
                 .payloadType(net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote
                         .RemoteUplinkCommand.PayloadType.REMOTE_OPERATION_RESULT)
-                .outcome("SUCCEEDED").vehicleReasonCode(0).occurredAt(NOW.plusSeconds(30))
+                .outcome("SUCCEEDED").vehicleReasonCode(0L).occurredAt(NOW.plusSeconds(30))
                 .receivedAt(NOW.plusSeconds(31)).build());
 
         RemoteOperationVo afterLate = service.query(ACCOUNT, "RMT-1");
@@ -486,7 +486,7 @@ class RemoteVehicleOperationAppServiceTest {
         when(eventRepository.exists(anyString(), any(), anyString())).thenReturn(false);
         when(targetRepository.findByOperationId("RMT-1")).thenReturn(List.of());
 
-        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0, NOW));
+        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0L, NOW));
 
         ArgumentCaptor<RemoteOperationResultPushPort.PushCommand> push =
                 ArgumentCaptor.forClass(RemoteOperationResultPushPort.PushCommand.class);
@@ -532,7 +532,7 @@ class RemoteVehicleOperationAppServiceTest {
         when(eventRepository.exists(anyString(), any(), anyString())).thenReturn(false);
         when(targetRepository.findByOperationId("RMT-1")).thenReturn(List.of());
 
-        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0, NOW));
+        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0L, NOW));
 
         assertThat(op.getState()).isEqualTo(RemoteOperationState.SUCCEEDED);
         verify(resultPushPort, never()).push(any());
@@ -552,7 +552,7 @@ class RemoteVehicleOperationAppServiceTest {
         when(eventRepository.exists(anyString(), any(), anyString())).thenReturn(false);
         when(targetRepository.findByOperationId("RMT-1")).thenReturn(List.of());
 
-        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0, NOW));
+        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0L, NOW));
 
         assertThat(op.getState()).isEqualTo(RemoteOperationState.SUCCEEDED);
         ArgumentCaptor<RemoteOperationEvent> events = ArgumentCaptor.forClass(RemoteOperationEvent.class);
@@ -572,7 +572,7 @@ class RemoteVehicleOperationAppServiceTest {
         when(eventRepository.exists(eq("RMT-1"), any(), eq("MSG-1"))).thenReturn(false);
         when(targetRepository.findByOperationId("RMT-1")).thenReturn(List.of());
 
-        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0, NOW));
+        service.applyUplink(resultCommand("MSG-1", "SUCCEEDED", 0L, NOW));
 
         verify(resultPushPort, never()).push(any());
     }
@@ -597,6 +597,46 @@ class RemoteVehicleOperationAppServiceTest {
         verify(resultPushPort, never()).push(any());
     }
 
+
+    @Test
+    @DisplayName("TC024-04/07 下行：显式领域载荷、message_id 每传输唯一、request_id=operationId、参数逐值映射")
+    void dispatchBuildsExplicitDomainPayload() {
+        when(eventRepository.exists(anyString(), any(), anyString())).thenReturn(false);
+        CreateRemoteOperationRequest findRequest = CreateRemoteOperationRequest.builder()
+                .vin(VIN)
+                .operationType("FIND_VEHICLE")
+                .targets(List.of())
+                .requestedFields(List.of())
+                .parameters(Map.of("mode", "LIGHT_ONLY", "durationSeconds", 15))
+                .build();
+
+        service.accept(ACCOUNT, "key-find", findRequest);
+        service.accept(ACCOUNT, "key-refresh", createRequest("STATE_REFRESH"));
+
+        ArgumentCaptor<RemoteOperationDispatchPort.DownlinkEnvelope> captor =
+                ArgumentCaptor.forClass(RemoteOperationDispatchPort.DownlinkEnvelope.class);
+        verify(dispatchPort, times(2)).dispatch(captor.capture());
+        RemoteOperationDispatchPort.DownlinkEnvelope find = captor.getAllValues().get(0);
+        RemoteOperationDispatchPort.DownlinkEnvelope refresh = captor.getAllValues().get(1);
+
+        assertThat(find.requestId()).startsWith("RMT").hasSize(29);
+        assertThat(find.messageId()).startsWith("MSG").hasSize(29);
+        assertThat(find.messageId()).isNotEqualTo(find.requestId());
+        assertThat(find.messageId()).isNotEqualTo(refresh.messageId());
+        assertThat(find.requestId()).isNotEqualTo(refresh.requestId());
+        assertThat(find.idempotencyKey()).isEqualTo("rmt:" + find.requestId() + ":1");
+        assertThat(find.service()).isEqualTo("vehicle.rvo");
+        assertThat(find.protocolVersion()).isEqualTo("rvo-v1");
+        assertThat(find.timestampMs()).isEqualTo(NOW.toEpochMilli());
+        assertThat(find.payloadType())
+                .isEqualTo(RemoteOperationDispatchPort.PayloadTypes.REMOTE_OPERATION_REQUEST);
+        assertThat(find.payload().operationType()).isEqualTo("FIND_VEHICLE");
+        assertThat(find.payload().parameters().mode()).isEqualTo("LIGHT_ONLY");
+        assertThat(find.payload().parameters().durationSeconds()).isEqualTo(15);
+        assertThat(find.payload().capabilityVersion()).isEqualTo("cap-v1");
+        assertThat(refresh.payload().operationType()).isEqualTo("STATE_REFRESH");
+        assertThat(refresh.payload().parameters().mode()).isNull();
+    }
 
     @Test
     @DisplayName("离线 + 唤醒通道开启：请求发出后进入 WAITING_CONNECTION（不伪造受理），等待 vagw.rvo.wake")
@@ -672,7 +712,7 @@ class RemoteVehicleOperationAppServiceTest {
     }
 
     private net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteUplinkCommand resultCommand(
-            String messageId, String outcome, int reasonCode, java.time.Instant occurredAt) {
+            String messageId, String outcome, Long reasonCode, java.time.Instant occurredAt) {
         return net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteUplinkCommand.builder()
                 .messageId(messageId).operationId("RMT-1").vin(VIN)
                 .payloadType(net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote

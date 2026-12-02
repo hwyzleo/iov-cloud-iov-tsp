@@ -18,6 +18,7 @@ import reactor.core.publisher.Mono;
 import reactor.kafka.receiver.ReceiverOptions;
 
 import jakarta.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
@@ -27,7 +28,7 @@ import java.util.Map;
  * <p>
  * 契约要点：
  * <ul>
- *   <li>Key=VIN（Envelope 无 vin 字段）；Value=原始 Envelope bytes，<b>不拆流</b>，按 {@code payload_type} 分派；</li>
+ *   <li>Key=VIN；Value=原始 {@code VehicleMessageEnvelope} Protobuf bytes（不转换编码），<b>不拆流</b>，按 {@code payload_type} 分派；</li>
  *   <li>上行 {@code message_kind=EVENT}，<b>不按 kind 拒收</b>；无对应 payload_type 的 EVENT → 记契约违背、不推进状态；</li>
  *   <li>幂等由应用层按 {@code (operation_id, source, source_ref=message_id)} 保证，重复投递不改写状态；</li>
  *   <li>单条失败只告警，不阻塞后续消息（消费位点按自动 ACK 提交）。</li>
@@ -73,9 +74,9 @@ public class RemoteUplinkConsumer {
     }
 
     private void handle(ConsumerRecord<byte[], byte[]> record) {
-        String vin = record.key() == null ? null : new String(record.key());
-        String raw = record.value() == null ? null : new String(record.value());
-        if (StrUtil.isBlank(vin) || StrUtil.isBlank(raw)) {
+        String vin = record.key() == null ? null : new String(record.key(), StandardCharsets.UTF_8);
+        byte[] raw = record.value();
+        if (StrUtil.isBlank(vin) || raw == null || raw.length == 0) {
             log.warn("车端上行消息缺少 Key(VIN) 或报文，丢弃: offset={}", record.offset());
             return;
         }
@@ -83,7 +84,7 @@ public class RemoteUplinkConsumer {
             RemoteUplinkCommand command = RemoteEnvelopeCodec.parseUplink(raw, vin, Instant.now());
             if (command == null) {
                 // 无对应 payload_type 的 EVENT = 契约违背（不推进任何状态）
-                log.warn("车端上行 payload_type 未知，按契约违背丢弃: vin={}, raw={}", maskVin(vin), raw);
+                log.warn("车端上行 payload_type 未知，按契约违背丢弃: vin={}, bytes={}", maskVin(vin), raw.length);
                 return;
             }
             operationAppService.applyUplink(command);

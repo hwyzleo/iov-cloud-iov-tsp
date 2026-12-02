@@ -15,12 +15,26 @@
     <version>0.0.1-SNAPSHOT</version>
 
     <properties>
+        <!-- PAR-PROTO canonical release-set（proto-vehicle-common + proto-rvo 必须同版） -->
+        <par-proto.version>0.0.1-SNAPSHOT</par-proto.version>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>net.hwyz.iov.cloud.iov</groupId>
             <artifactId>iov-tsp-api</artifactId>
+        </dependency>
+
+        <!-- PAR-PROTO 唯一 wire SSOT（IOV-TSP-DSN-CR-024 §14.1）：Envelope + 五类 RVO payload -->
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.proto</groupId>
+            <artifactId>proto-vehicle-common</artifactId>
+            <version>${par-proto.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.proto</groupId>
+            <artifactId>proto-rvo</artifactId>
+            <version>${par-proto.version}</version>
         </dependency>
 
         <!-- VIAM 官方安全事件/快照契约（IOV-TSP-DSN-CR-016：TSP 消费 VIAM 权威事实，不复制第二套契约） -->

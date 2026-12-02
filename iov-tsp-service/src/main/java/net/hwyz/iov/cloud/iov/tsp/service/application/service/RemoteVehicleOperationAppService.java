@@ -41,6 +41,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationEve
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationEventSource;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationEventType;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationIgnoreReason;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationRequestPayload;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationTransition;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteTargetReport;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteUplinkCommand;
@@ -69,6 +70,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -91,6 +93,12 @@ import java.util.Optional;
 @Slf4j
 @Service
 public class RemoteVehicleOperationAppService {
+
+    /**
+     * 操作级参数白名单（与 §7.12.2 参数字典一致；目标级开度不在其中）
+     */
+    private static final java.util.Set<String> REMOTE_PARAMETER_KEYS =
+            java.util.Set.of("mode", "durationSeconds", "targetTempCelsius", "zone", "durationMinutes");
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -647,24 +655,95 @@ public class RemoteVehicleOperationAppService {
                 Map.of("payload_type", "vagw.rvo.delivery"));
     }
 
+    /**
+     * 构造下行 Envelope（IOV-TSP-DSN-CR-024 §14.2/§14.4）。
+     * <p>
+     * {@code message_id} 每次实际传输生成新 ULID（不得由 operationId 固定派生）；{@code request_id}=operationId
+     * 全操作不变；{@code idempotency_key=rmt:<operationId>:<attempt>}（P0 attempt 恒 1）。
+     */
     private RemoteOperationDispatchPort.DownlinkEnvelope buildEnvelope(RemoteOperation operation, Instant now) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("operationType", operation.getOperationType());
-        payload.put("targets", List.of());
-        payload.put("parameters", parseJsonMap(operation.getOperationParams()));
-        payload.put("requestedFields", parseJsonList(operation.getRequestedFields()));
-        payload.put("capabilityVersion", operation.getCapabilityVersion());
         return new RemoteOperationDispatchPort.DownlinkEnvelope(
-                "MSG" + operation.getOperationId().substring(3),
+                RemoteOperationIdGenerator.nextMessageId(),
                 operation.getOperationId(),
-                "REQUEST",
                 properties.getDispatch().getService(),
                 properties.getDispatch().getProtocolVersion(),
                 "rmt:" + operation.getOperationId() + ":1",
                 operation.getExpiresAt().toEpochMilli(),
+                now.toEpochMilli(),
                 operation.getVin(),
                 RemoteOperationDispatchPort.PayloadTypes.REMOTE_OPERATION_REQUEST,
-                payload);
+                buildRequestPayload(operation));
+    }
+
+    private RemoteOperationRequestPayload buildRequestPayload(RemoteOperation operation) {
+        return new RemoteOperationRequestPayload(
+                operation.getOperationType(),
+                buildRequestTargets(parseJsonList(operation.getTargetKeys())),
+                buildRequestParameters(parseJsonMap(operation.getOperationParams())),
+                parseJsonList(operation.getRequestedFields()),
+                operation.getCapabilityVersion());
+    }
+
+    /**
+     * 平铺 targets：领域账本仅保留 target_key（P1 未解冻，目标级 action/positionPercent 无持久化列）。
+     * 缺省不填充：action/positionPercent 保持 null，由车端按操作类型推导。
+     */
+    private List<RemoteOperationRequestPayload.Target> buildRequestTargets(List<String> targetKeys) {
+        if (targetKeys == null || targetKeys.isEmpty()) {
+            return List.of();
+        }
+        List<RemoteOperationRequestPayload.Target> targets = new ArrayList<>(targetKeys.size());
+        for (String targetKey : targetKeys) {
+            if (targetKey == null || targetKey.isBlank()) {
+                continue;
+            }
+            targets.add(new RemoteOperationRequestPayload.Target(targetKey, null, null));
+        }
+        return targets;
+    }
+
+    /**
+     * 操作级参数 → 显式领域参数（未知键 fail-closed，不静默丢弃；不补业务默认值）。
+     */
+    private RemoteOperationRequestPayload.Parameters buildRequestParameters(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return new RemoteOperationRequestPayload.Parameters(null, null, null, null, null);
+        }
+        for (String key : raw.keySet()) {
+            if (!REMOTE_PARAMETER_KEYS.contains(key)) {
+                throw new IllegalArgumentException("未知操作参数键: " + key);
+            }
+        }
+        return new RemoteOperationRequestPayload.Parameters(
+                stringParameter(raw, "mode"),
+                intParameter(raw, "durationSeconds"),
+                decimalParameter(raw, "targetTempCelsius"),
+                stringParameter(raw, "zone"),
+                intParameter(raw, "durationMinutes"));
+    }
+
+    private String stringParameter(Map<String, Object> raw, String key) {
+        Object value = raw.get(key);
+        return value == null ? null : value.toString();
+    }
+
+    private Integer intParameter(Map<String, Object> raw, String key) {
+        Object value = raw.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return Integer.valueOf(value.toString());
+    }
+
+    private BigDecimal decimalParameter(Map<String, Object> raw, String key) {
+        Object value = raw.get(key);
+        if (value == null) {
+            return null;
+        }
+        return value instanceof BigDecimal decimal ? decimal : new BigDecimal(value.toString());
     }
 
     private void applyResultTargets(RemoteOperation operation, RemoteUplinkCommand command, Instant now) {

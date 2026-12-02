@@ -61,20 +61,24 @@ public class VehicleReasonCodeMapper {
     }
 
     /**
-     * 映射车端数字码
+     * 映射车端数字码（uint32 原值以 Long 保留）
      *
      * @param vehicleReasonCode 车端原始码（可空）
      * @param defaultWhenAbsent 无码时的取值（如 RESULT_UNKNOWN）
      * @return 受控原因码；{@code 0} 返回 null（成功无原因码）
      */
-    public RemoteOperationReasonCode map(Integer vehicleReasonCode, RemoteOperationReasonCode defaultWhenAbsent) {
+    public RemoteOperationReasonCode map(Long vehicleReasonCode, RemoteOperationReasonCode defaultWhenAbsent) {
         if (vehicleReasonCode == null) {
             return defaultWhenAbsent;
         }
-        if (vehicleReasonCode == 0) {
+        if (vehicleReasonCode == 0L) {
             return null;
         }
-        return table.getOrDefault(vehicleReasonCode, fallback);
+        if (vehicleReasonCode > Integer.MAX_VALUE) {
+            // uint32 表外码：原值另存，受控码兜底（不猜语义、不截断）
+            return fallback;
+        }
+        return table.getOrDefault(vehicleReasonCode.intValue(), fallback);
     }
 
     /**
@@ -83,7 +87,7 @@ public class VehicleReasonCodeMapper {
      * @param vehicleReasonCode 车端原始码
      * @return 受控原因码
      */
-    public RemoteOperationReasonCode map(Integer vehicleReasonCode) {
+    public RemoteOperationReasonCode map(Long vehicleReasonCode) {
         return map(vehicleReasonCode, null);
     }
 
@@ -93,8 +97,8 @@ public class VehicleReasonCodeMapper {
      * @param vehicleReasonCode 车端原始码
      * @return true 表示成功
      */
-    public static boolean successCode(Integer vehicleReasonCode) {
-        return vehicleReasonCode != null && vehicleReasonCode == 0;
+    public static boolean successCode(Long vehicleReasonCode) {
+        return vehicleReasonCode != null && vehicleReasonCode == 0L;
     }
 
     /**

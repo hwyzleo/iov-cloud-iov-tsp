@@ -15,7 +15,7 @@ import java.time.Instant;
 /**
  * 下行投递生产者（{@code tsp.rvo.downlink}，IOV-TSP-DSN-CR-023 §6.3 / §6.4）。
  * <p>
- * Key=VIN，Value=完整 {@code VehicleMessageEnvelope}（JSON 文本，UTF-8 字节）；VAGW 侧消费组
+ * Key=VIN，Value=完整 {@code VehicleMessageEnvelope}（common Protobuf bytes，IOV-TSP-DSN-CR-024 §14.5）；VAGW 侧消费组
  * {@code edd-vagw-rvo-downlink} 手动 ACK。本生产者只表达「已交给 Kafka」，<b>不</b>据此认为已被网关接管——
  * 技术接管事实仍以 {@code vagw.rvo.delivery} 为准；发送失败如实返回未接管（后续按 dispatch-timeout 收敛为
  * {@code UNKNOWN → TIMED_OUT}，不伪造成功）。
@@ -31,16 +31,19 @@ import java.time.Instant;
         matchIfMissing = true)
 public class RemoteOperationDispatchProducer implements RemoteOperationDispatchPort {
 
-    private final ReactiveKafkaProducerTemplate<String, String> stringReactiveKafkaProducerTemplate;
+    /**
+     * RVO 专用 byte[] 生产者（ByteArraySerializer）；wake/其他 String producer 不受影响
+     */
+    private final ReactiveKafkaProducerTemplate<String, byte[]> bytesReactiveKafkaProducerTemplate;
 
     private final TspRemoteOperationProperties properties;
 
     @Override
     public DispatchResult dispatch(DownlinkEnvelope envelope) {
         String topic = properties.getDispatch().getTopic();
-        String json = RemoteEnvelopeCodec.encodeDownlink(envelope);
+        byte[] envelopeBytes = RemoteEnvelopeCodec.encodeDownlink(envelope);
         try {
-            stringReactiveKafkaProducerTemplate.send(topic, envelope.vin(), json)
+            bytesReactiveKafkaProducerTemplate.send(topic, envelope.vin(), envelopeBytes)
                     .block(Duration.ofMillis(properties.getDispatch().getSendTimeoutMs()));
             log.info("下行投递已发送: topic={}, messageId={}, requestId={}, payloadType={}",
                     topic, envelope.messageId(), envelope.requestId(), envelope.payloadType());

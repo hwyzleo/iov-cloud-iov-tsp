@@ -161,7 +161,7 @@ public class RemoteOperationStateMachine {
      * @return 迁移结果
      */
     public RemoteOperationTransition applyAck(RemoteOperation operation, RemoteUplinkCommand.AckStatus ackStatus,
-                                              Integer vehicleReasonCode, Instant now) {
+                                              Long vehicleReasonCode, Instant now) {
         if (operation.terminal()) {
             return RemoteOperationTransition.ignored(RemoteOperationEventType.TBOX_ACK,
                     RemoteOperationIgnoreReason.TERMINAL_PROTECTED);
@@ -226,7 +226,7 @@ public class RemoteOperationStateMachine {
      * @param now               当前时刻
      * @return 迁移结果
      */
-    public RemoteOperationTransition applyResult(RemoteOperation operation, String outcome, Integer vehicleReasonCode,
+    public RemoteOperationTransition applyResult(RemoteOperation operation, String outcome, Long vehicleReasonCode,
                                                  Instant occurredAt, Instant now) {
         RemoteOperationOutcome parsed = parseOutcome(outcome);
         if (parsed == null) {
@@ -435,13 +435,13 @@ public class RemoteOperationStateMachine {
         }
     }
 
-    private void retainVehicleCode(RemoteOperation operation, Integer vehicleReasonCode) {
+    private void retainVehicleCode(RemoteOperation operation, Long vehicleReasonCode) {
         if (vehicleReasonCode != null) {
-            operation.setVehicleReasonCode(vehicleReasonCode.longValue());
+            operation.setVehicleReasonCode(vehicleReasonCode);
         }
     }
 
-    private RemoteOperationReasonCode resolveResultReason(RemoteOperationOutcome outcome, Integer vehicleReasonCode) {
+    private RemoteOperationReasonCode resolveResultReason(RemoteOperationOutcome outcome, Long vehicleReasonCode) {
         if (outcome == RemoteOperationOutcome.SUCCEEDED) {
             return null;
         }

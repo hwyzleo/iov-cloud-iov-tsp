@@ -17,6 +17,11 @@ public final class RemoteOperationIdGenerator {
 
     private static final String PREFIX = "RMT";
 
+    /**
+     * 下行 Envelope message_id 前缀（IOV-TSP-DSN-CR-024 §14.2：每传输唯一 ULID）
+     */
+    private static final String MESSAGE_PREFIX = "MSG";
+
     private static final int TIME_CHARS = 10;
 
     private static final int RANDOM_CHARS = 16;
@@ -39,6 +44,15 @@ public final class RemoteOperationIdGenerator {
      */
     public static String nextOperationId() {
         return PREFIX + ulid(System.currentTimeMillis());
+    }
+
+    /**
+     * 生成新的下行 Envelope message_id（每实际传输唯一，不得固定由 operationId 派生）。
+     *
+     * @return {@code MSG} + 26 位 ULID
+     */
+    public static String nextMessageId() {
+        return MESSAGE_PREFIX + ulid(System.currentTimeMillis());
     }
 
     /**

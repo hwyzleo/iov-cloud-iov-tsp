@@ -8,5 +8,5 @@ package net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote;
  * @param vehicleReasonCode 车端原始数字码（目标级，可空）
  * @author hwyz_leo
  */
-public record RemoteTargetReport(String targetKey, String state, Integer vehicleReasonCode) {
+public record RemoteTargetReport(String targetKey, String state, Long vehicleReasonCode) {
 }

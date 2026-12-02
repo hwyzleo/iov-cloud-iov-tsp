@@ -1,8 +1,9 @@
 package net.hwyz.iov.cloud.iov.tsp.service.domain.port;
 
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteOperationRequestPayload;
+
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 下行投递端口（IOV-TSP-DSN-CR-023 §6.4 J2 Envelope 分层）。
@@ -23,23 +24,23 @@ public interface RemoteOperationDispatchPort {
     DispatchResult dispatch(DownlinkEnvelope envelope);
 
     /**
-     * 下行 Envelope
+     * 下行 Envelope（IOV-TSP-DSN-CR-024 §14.4：显式领域载荷，不使用 Map 或 Protobuf 类型）
      *
-     * @param messageId       每传输唯一（幂等 source_ref）
+     * @param messageId       每实际传输唯一（新 ULID，幂等 source_ref）
      * @param requestId       = operationId（全操作不变）
-     * @param messageKind     下行恒 REQUEST
      * @param service         固定 vehicle.rvo
      * @param protocolVersion 固定 rvo-v1
      * @param idempotencyKey  车端去重键（rmt:&lt;operationId&gt;:&lt;attempt&gt;）
      * @param expireAtMs      绝对毫秒，等于操作 expiresAt
+     * @param timestampMs     本次构造时刻（传输事实，不替代 payload 事实时间）
      * @param vin             VIN（Kafka Key）
-     * @param payloadType     vehicle.rvo.v1.*
-     * @param payload         业务载荷
+     * @param payloadType     vehicle.rvo.v1.RemoteOperationRequest
+     * @param payload         显式领域请求载荷
      * @author hwyz_leo
      */
-    record DownlinkEnvelope(String messageId, String requestId, String messageKind, String service,
-                            String protocolVersion, String idempotencyKey, long expireAtMs, String vin,
-                            String payloadType, Map<String, Object> payload) {
+    record DownlinkEnvelope(String messageId, String requestId, String service, String protocolVersion,
+                            String idempotencyKey, long expireAtMs, long timestampMs, String vin,
+                            String payloadType, RemoteOperationRequestPayload payload) {
     }
 
     /**

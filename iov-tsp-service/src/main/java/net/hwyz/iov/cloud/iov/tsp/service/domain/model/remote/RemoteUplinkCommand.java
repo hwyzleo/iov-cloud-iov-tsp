@@ -58,9 +58,9 @@ public class RemoteUplinkCommand {
     private String outcome;
 
     /**
-     * 车端原始数字码（原值保留，禁止透出）
+     * 车端原始数字码（uint32 → Long 原值保留，禁止透出）
      */
-    private Integer vehicleReasonCode;
+    private Long vehicleReasonCode;
 
     /**
      * 事实发生时刻
