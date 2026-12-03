@@ -1,6 +1,5 @@
 package net.hwyz.iov.cloud.iov.tsp.service.application.service;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus;
@@ -50,7 +49,6 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class VehicleStateSnapshotQueryAppService {
 
     private final TspRemoteOperationProperties properties;
@@ -64,6 +62,19 @@ public class VehicleStateSnapshotQueryAppService {
     private final VehicleStateTestOverrideRepository testOverrideRepository;
     private final RemoteOperationClock clock;
 
+    /**
+     * 唯一构造器（Spring 注入点：本类不得再有第二构造器，否则容器会因无法选构造器而启动失败）。
+     *
+     * @param properties 远程操作配置
+     * @param capabilityPolicy 能力目录策略
+     * @param dictionary 字段字典
+     * @param codec 编解码
+     * @param snapshotPolicy 快照写入/质量策略
+     * @param testOverridePolicy 测试覆盖策略
+     * @param snapshotRepository 快照仓储
+     * @param testOverrideRepository 测试覆盖仓储
+     * @param clock 服务端时钟
+     */
     public VehicleStateSnapshotQueryAppService(TspRemoteOperationProperties properties,
                                                RemoteCapabilityCatalogPolicy capabilityPolicy,
                                                VehicleFieldDictionary dictionary, FieldValueCodec codec,
@@ -72,9 +83,17 @@ public class VehicleStateSnapshotQueryAppService {
                                                VehicleStateSnapshotRepository snapshotRepository,
                                                VehicleStateTestOverrideRepository testOverrideRepository,
                                                RemoteOperationClock clock) {
-        this(properties, capabilityPolicy, dictionary, codec, snapshotPolicy, testOverridePolicy,
-                new VehicleLinkStatusPolicy(properties.getSnapshot().getLinkOnlineWindow()),
-                snapshotRepository, testOverrideRepository, clock);
+        this.properties = properties;
+        this.capabilityPolicy = capabilityPolicy;
+        this.dictionary = dictionary;
+        this.codec = codec;
+        this.snapshotPolicy = snapshotPolicy;
+        this.testOverridePolicy = testOverridePolicy;
+        // CR-027：连接状态策略由窗口配置装配（无状态，纯函数）
+        this.linkStatusPolicy = new VehicleLinkStatusPolicy(properties.getSnapshot().getLinkOnlineWindow());
+        this.snapshotRepository = snapshotRepository;
+        this.testOverrideRepository = testOverrideRepository;
+        this.clock = clock;
     }
 
     /**
