@@ -34,7 +34,7 @@ class VehicleStateSnapshotPolicyTest {
     @DisplayName("规则 1：字典外字段丢弃 NOT_SUPPORTED，不建行")
     void rule1UnknownFieldDiscarded() {
         SnapshotWriteDecision decision = policy.decide(null,
-                candidate("OUTSIDE_TEMP", "20", VehicleFieldQuality.VALID, VehicleFieldSource.VEHICLE_REPORT,
+                candidate("TIRE_TEMPERATURE_FL", "20", VehicleFieldQuality.VALID, VehicleFieldSource.VEHICLE_REPORT,
                         NOW), NOW);
         assertThat(decision.applied()).isFalse();
         assertThat(decision.ignoreReason()).isEqualTo("NOT_SUPPORTED");

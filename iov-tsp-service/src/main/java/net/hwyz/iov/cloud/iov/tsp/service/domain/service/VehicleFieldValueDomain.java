@@ -45,6 +45,21 @@ public final class VehicleFieldValueDomain {
     private static final BigDecimal ALTITUDE_MAX = new BigDecimal("10000.0");
 
     /**
+     * 车内外温度字典下限（CR-027：座舱/车外一致，-40.0℃）
+     */
+    private static final BigDecimal TEMPERATURE_MIN = new BigDecimal("-40.0");
+
+    /**
+     * 车内外温度字典上限（85.0℃）
+     */
+    private static final BigDecimal TEMPERATURE_MAX = new BigDecimal("85.0");
+
+    /**
+     * AQI 字典上限（数值，非档位枚举）
+     */
+    private static final BigDecimal AQI_MAX = new BigDecimal("500");
+
+    /**
      * 枚举 wire 内码 → 受控字面量（{@code 0}/表外值为未知内码，不在表内）
      */
     private static final Map<RemoteVehicleFieldCode, Map<Long, String>> ENUM_WIRE = new LinkedHashMap<>();
@@ -154,7 +169,7 @@ public final class VehicleFieldValueDomain {
             case LOCATION_LONGITUDE -> new BigDecimal("-180");
             case LOCATION_ALTITUDE -> ALTITUDE_MIN;
             case CLIMATE_TARGET_TEMP -> new BigDecimal("16.0");
-            case CLIMATE_CABIN_TEMP -> new BigDecimal("-50.0");
+            case CLIMATE_CABIN_TEMP, OUTSIDE_TEMP -> TEMPERATURE_MIN;
             default -> BigDecimal.ZERO;
         };
     }
@@ -179,7 +194,8 @@ public final class VehicleFieldValueDomain {
             case VEHICLE_HEADING -> new BigDecimal("359.9");
             case VEHICLE_SPEED -> new BigDecimal("500.0");
             case CLIMATE_TARGET_TEMP -> new BigDecimal("30.0");
-            case CLIMATE_CABIN_TEMP -> new BigDecimal("85.0");
+            case CLIMATE_CABIN_TEMP, OUTSIDE_TEMP -> TEMPERATURE_MAX;
+            case CABIN_AIR_QUALITY, OUTSIDE_AIR_QUALITY -> AQI_MAX;
             default -> LARGE_LIMIT;
         };
     }
@@ -214,7 +230,12 @@ public final class VehicleFieldValueDomain {
             case LOCATION_LONGITUDE -> withinRaw(raw, -180_000_000, 180_000_000) ? fixed(raw, 6) : null;
             case LOCATION_ALTITUDE -> withinRaw(raw, ALTITUDE_MIN.movePointRight(1).longValue(),
                     ALTITUDE_MAX.movePointRight(1).longValue()) ? fixed(raw, 1) : null;
-            case CLIMATE_TARGET_TEMP, CLIMATE_CABIN_TEMP -> withinRaw(raw, 160, 300) ? fixed(raw, 1) : null;
+            case CABIN_AIR_QUALITY, OUTSIDE_AIR_QUALITY -> withinRaw(raw, 0, 500) ? Long.toString(raw) : null;
+            case CLIMATE_CABIN_TEMP, OUTSIDE_TEMP -> withinRaw(raw,
+                    TEMPERATURE_MIN.movePointRight(1).longValue(),
+                    TEMPERATURE_MAX.movePointRight(1).longValue()) ? fixed(raw, 1) : null;
+            // CR-027：目标温度仍为 P2 占位，值域保持 16.0..30.0（wire 160..300），不随座舱温度解冻而放宽
+            case CLIMATE_TARGET_TEMP -> withinRaw(raw, 160, 300) ? fixed(raw, 1) : null;
             // CLIMATE_STATE：枚举以 vss-fields-2 为准，P2 实施前定稿 → 未定稿前一律不可映射
             case CLIMATE_STATE -> null;
             // 枚举字段的 wire 内码映射已由上方 ENUM_WIRE 统一处理

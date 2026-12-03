@@ -23,15 +23,15 @@ class FieldValueCodecTest {
     private final FieldValueCodec codec = new FieldValueCodec();
 
     @Test
-    @DisplayName("TC026-01 目录：P0 共 29 项、目录合计 32 项、P2 空调三项不解冻")
+    @DisplayName("TC026-01 目录（CR-027 起）：P0 共 33 项、目录合计 35 项、P2 空调状态/目标温度不解冻")
     void catalogSize() {
-        assertThat(RemoteVehicleFieldCode.p0Catalog()).hasSize(29);
-        assertThat(RemoteVehicleFieldCode.allCodes()).hasSize(32);
+        assertThat(RemoteVehicleFieldCode.p0Catalog()).hasSize(33);
+        assertThat(RemoteVehicleFieldCode.allCodes()).hasSize(35);
         assertThat(RemoteVehicleFieldCode.CLIMATE_STATE.getPhase().name()).isEqualTo("P2");
         assertThat(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP.getPhase().name()).isEqualTo("P2");
-        assertThat(RemoteVehicleFieldCode.CLIMATE_CABIN_TEMP.getPhase().name()).isEqualTo("P2");
-        assertThat(RemoteVehicleFieldCode.p0Catalog()).doesNotContainKeys("CLIMATE_STATE",
-                "CLIMATE_TARGET_TEMP", "CLIMATE_CABIN_TEMP");
+        // CR-027：座舱温度解冻为 P0
+        assertThat(RemoteVehicleFieldCode.CLIMATE_CABIN_TEMP.getPhase().name()).isEqualTo("P0");
+        assertThat(RemoteVehicleFieldCode.p0Catalog()).doesNotContainKeys("CLIMATE_STATE", "CLIMATE_TARGET_TEMP");
     }
 
     @ParameterizedTest(name = "{0}: wire {1} -> {2}")
@@ -141,7 +141,10 @@ class FieldValueCodecTest {
         assertThat(codec.encode(RemoteVehicleFieldCode.WINDOW_REAR_RIGHT_POSITION, 100L)).isEqualTo("100");
         assertThat(codec.encode(RemoteVehicleFieldCode.WINDOW_REAR_RIGHT_POSITION, 101L)).isNull();
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, 255L)).isEqualTo("25.5");
+        // CR-027：座舱温度解冻为 P0（0.1℃、负值合法），目标温度仍为 P2 占位（保持旧编码不对外启用）
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_CABIN_TEMP, 160L)).isEqualTo("16");
+        assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_CABIN_TEMP, -235L)).isEqualTo("-23.5");
+        // CR-027：目标温度仍为 P2 占位，值域保持 wire 160..300（不随座舱温度解冻放宽）
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, 155L)).isNull();
         assertThat(codec.encode(RemoteVehicleFieldCode.LOCK_STATE, null)).isNull();
         assertThat(codec.encode(null, 1L)).isNull();
@@ -154,6 +157,12 @@ class FieldValueCodecTest {
         assertThat(codec.decode(RemoteVehicleFieldCode.LOCATION_LATITUDE, "31.230416"))
                 .isEqualTo(new BigDecimal("31.230416"));
         assertThat(codec.decode(RemoteVehicleFieldCode.TOTAL_RANGE, "123.4")).isEqualTo(new BigDecimal("123.4"));
+        // CR-027：环境字段解码仍为 DECIMAL/INT 受控类型，原始 wire 缩放值不透出
+        assertThat(codec.decode(RemoteVehicleFieldCode.OUTSIDE_TEMP, "-23.5"))
+                .isEqualTo(new BigDecimal("-23.5"));
+        assertThat(codec.decode(RemoteVehicleFieldCode.CABIN_AIR_QUALITY, "500")).isEqualTo(500);
+        assertThat(codec.decode(RemoteVehicleFieldCode.CLIMATE_CABIN_TEMP, "85"))
+                .isEqualTo(new BigDecimal("85"));
         assertThat(codec.decode(RemoteVehicleFieldCode.GEAR_STATE, "D")).isEqualTo("D");
         assertThat(codec.decode(RemoteVehicleFieldCode.BATTERY_SOC, "abc")).isNull();
         assertThat(codec.decode(RemoteVehicleFieldCode.LOCATION_LATITUDE, "")).isNull();

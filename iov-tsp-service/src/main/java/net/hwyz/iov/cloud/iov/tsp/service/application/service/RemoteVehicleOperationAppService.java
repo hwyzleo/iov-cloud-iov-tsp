@@ -1120,6 +1120,8 @@ public class RemoteVehicleOperationAppService {
                 .overallQuality(result.getOverallQuality())
                 .isRealtime(false)
                 .snapshotVersion(result.getSnapshotVersion())
+                .linkStatus(result.getLinkStatus())
+                .lastReportedAt(result.getLastReportedAt())
                 .capabilities(result.getCapabilities())
                 .fields(fieldVos)
                 .build();

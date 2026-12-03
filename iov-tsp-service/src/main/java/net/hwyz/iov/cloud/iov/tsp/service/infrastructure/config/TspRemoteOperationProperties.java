@@ -111,7 +111,7 @@ public class TspRemoteOperationProperties {
         /**
          * requestedFields 上限
          */
-        private int maxRequestedFields = 32;
+        private int maxRequestedFields = 40;
     }
 
     /**
@@ -336,9 +336,9 @@ public class TspRemoteOperationProperties {
     public static class FieldDictionary {
 
         /**
-         * 字典版本（vss-fields-1 → CR-026 起 vss-fields-2）
+         * 字典版本（vss-fields-1 → CR-026 vss-fields-2 → CR-027 起 vss-fields-3）
          */
-        private String version = "vss-fields-2";
+        private String version = "vss-fields-3";
     }
 
     /**
@@ -349,9 +349,9 @@ public class TspRemoteOperationProperties {
     public static class Capability {
 
         /**
-         * 目录版本（cap-v1 → CR-026 起 cap-v2）
+         * 目录版本（cap-v1 → CR-026 cap-v2 → CR-027 起 cap-v3）
          */
-        private String version = "cap-v2";
+        private String version = "cap-v3";
 
         /**
          * 默认支持操作（P0）
@@ -359,7 +359,7 @@ public class TspRemoteOperationProperties {
         private List<String> defaultOperations = new ArrayList<>(List.of("STATE_REFRESH", "FIND_VEHICLE"));
 
         /**
-         * 默认支持字段（P0，CR-026 起 29 项：既有 5 项 + 新增 24 项；P2 空调三项不加入）
+         * 默认支持字段（P0，CR-027 起 33 项：CR-026 的 29 项 + 座舱温度解冻 + 车外温度 + 内外 AQI；P2 空调状态/目标温度不加入）
          */
         private List<String> defaultFields = new ArrayList<>(List.of("LOCK_STATE",
                 "WINDOW_FRONT_LEFT_POSITION", "WINDOW_FRONT_RIGHT_POSITION",
@@ -372,7 +372,8 @@ public class TspRemoteOperationProperties {
                 "TIRE_PRESSURE_FRONT_LEFT", "TIRE_PRESSURE_FRONT_RIGHT",
                 "TIRE_PRESSURE_REAR_LEFT", "TIRE_PRESSURE_REAR_RIGHT",
                 "LOCATION_LATITUDE", "LOCATION_LONGITUDE", "LOCATION_ALTITUDE", "VEHICLE_HEADING",
-                "VEHICLE_SPEED"));
+                "VEHICLE_SPEED",
+                "CLIMATE_CABIN_TEMP", "OUTSIDE_TEMP", "CABIN_AIR_QUALITY", "OUTSIDE_AIR_QUALITY"));
 
         /**
          * 车型枚举但本车不支持字段
@@ -429,6 +430,13 @@ public class TspRemoteOperationProperties {
          * 仅 dev/test 开启；生产必须保持 false。关闭后已有覆盖数据立即失效但保留。
          */
         private boolean testOverrideEnabled = false;
+
+        /**
+         * 连接状态新鲜度窗口（IOV-TSP-DSN-CR-027 D027-02，默认 PT30S ≈3× 车端 10s 上报周期）。
+         * <p>
+         * 仅用于读侧派生 {@code linkStatus}（ONLINE/LIKELY_OFFLINE/UNKNOWN），不是真实 MQTT 会话状态。
+         */
+        private Duration linkOnlineWindow = Duration.ofSeconds(30);
     }
 
     /**

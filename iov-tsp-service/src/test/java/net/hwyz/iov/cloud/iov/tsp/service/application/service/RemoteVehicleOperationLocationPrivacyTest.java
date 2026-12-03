@@ -152,6 +152,10 @@ class RemoteVehicleOperationLocationPrivacyTest {
 
         assertThat(vo.getOverallQuality()).isEqualTo(VehicleSnapshotOverallQuality.FRESH);
         assertThat(vo.getIsRealtime()).isFalse();
+        // CR-027：mobile 元数据为 Instant（ISO-8601 带 Z），最近上报取 receivedAt 最大值
+        assertThat(vo.getLinkStatus()).isEqualTo(
+                net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus.ONLINE);
+        assertThat(vo.getLastReportedAt()).isEqualTo(COLLECTED_AT);
         assertThat(location(vo, "LOCATION_LATITUDE").getValue()).isEqualTo(new BigDecimal("31.230416"));
         assertThat(location(vo, "LOCATION_LONGITUDE").getValue()).isEqualTo(new BigDecimal("121.473701"));
         assertThat(location(vo, "LOCATION_ALTITUDE").getValue()).isEqualTo(new BigDecimal("12.5"));

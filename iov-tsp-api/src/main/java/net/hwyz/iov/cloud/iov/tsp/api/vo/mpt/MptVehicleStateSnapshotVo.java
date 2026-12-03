@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleSnapshotOverallQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteCapabilityVo;
 
@@ -59,6 +60,16 @@ public class MptVehicleStateSnapshotVo {
      * 快照聚合版本；有测试覆盖时形如 {@code test-<16位摘要>}
      */
     private String snapshotVersion;
+
+    /**
+     * 连接状态（IOV-TSP-DSN-CR-027 D027-02：最近上报新鲜度派生，非实时 MQTT 会话状态）
+     */
+    private VehicleLinkStatus linkStatus;
+
+    /**
+     * 最近上报时刻（生效展示时区墙钟）
+     */
+    private LocalDateTime lastReportedAt;
 
     /**
      * 能力目录

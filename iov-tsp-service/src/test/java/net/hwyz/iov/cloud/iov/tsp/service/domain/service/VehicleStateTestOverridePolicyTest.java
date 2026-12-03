@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -105,6 +106,31 @@ class VehicleStateTestOverridePolicyTest {
         assertThatThrownBy(() -> policy.validate(VIN, null, NOW, code -> 60))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode()).isEqualTo("401204"));
+    }
+
+    @Test
+    @DisplayName("TC027-08 环境字段值域：温度 -40.0..85.0、AQI 整数 0..500；越界/小数整批拒绝")
+    void environmentFieldRange() {
+        List<VehicleStateTestOverride> accepted = policy.validate(VIN, List.of(
+                field("CLIMATE_CABIN_TEMP", -40.0, "VALID", COLLECTED),
+                field("OUTSIDE_TEMP", 85.0, "VALID", COLLECTED),
+                field("CABIN_AIR_QUALITY", 0, "VALID", COLLECTED),
+                field("OUTSIDE_AIR_QUALITY", 500, "VALID", COLLECTED)), NOW, code -> 60);
+        assertThat(accepted).hasSize(4);
+        assertThat(new BigDecimal(accepted.get(0).getValue())).isEqualByComparingTo("-40.0");
+        assertThat(new BigDecimal(accepted.get(1).getValue())).isEqualByComparingTo("85.0");
+        assertThat(accepted.get(2).getValue()).isEqualTo("0");
+        assertThat(accepted.get(3).getValue()).isEqualTo("500");
+
+        // 越界、AQI 小数/负数一律 401204（与后端 FieldValueCodec 同值域）
+        assertParamInvalid(field("CLIMATE_CABIN_TEMP", -40.1, "VALID", COLLECTED));
+        assertParamInvalid(field("CLIMATE_CABIN_TEMP", 85.1, "VALID", COLLECTED));
+        assertParamInvalid(field("OUTSIDE_TEMP", -40.1, "VALID", COLLECTED));
+        assertParamInvalid(field("OUTSIDE_TEMP", 85.1, "VALID", COLLECTED));
+        assertParamInvalid(field("CABIN_AIR_QUALITY", -1, "VALID", COLLECTED));
+        assertParamInvalid(field("CABIN_AIR_QUALITY", 501, "VALID", COLLECTED));
+        assertParamInvalid(field("OUTSIDE_AIR_QUALITY", 501, "VALID", COLLECTED));
+        assertParamInvalid(field("OUTSIDE_AIR_QUALITY", 1.5, "VALID", COLLECTED));
     }
 
     @Test

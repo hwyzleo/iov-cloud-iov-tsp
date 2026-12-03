@@ -3,6 +3,7 @@ package net.hwyz.iov.cloud.iov.tsp.service.application.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality.FieldReasonCode;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteCapabilityVo;
@@ -17,6 +18,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.service.FieldValueCodec;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.RemoteCapabilityCatalogPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleFieldDictionary;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleFieldValueDomain;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleLinkStatusPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateSnapshotPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleStateTestOverridePolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspRemoteOperationProperties;
@@ -57,9 +59,23 @@ public class VehicleStateSnapshotQueryAppService {
     private final FieldValueCodec codec;
     private final VehicleStateSnapshotPolicy snapshotPolicy;
     private final VehicleStateTestOverridePolicy testOverridePolicy;
+    private final VehicleLinkStatusPolicy linkStatusPolicy;
     private final VehicleStateSnapshotRepository snapshotRepository;
     private final VehicleStateTestOverrideRepository testOverrideRepository;
     private final RemoteOperationClock clock;
+
+    public VehicleStateSnapshotQueryAppService(TspRemoteOperationProperties properties,
+                                               RemoteCapabilityCatalogPolicy capabilityPolicy,
+                                               VehicleFieldDictionary dictionary, FieldValueCodec codec,
+                                               VehicleStateSnapshotPolicy snapshotPolicy,
+                                               VehicleStateTestOverridePolicy testOverridePolicy,
+                                               VehicleStateSnapshotRepository snapshotRepository,
+                                               VehicleStateTestOverrideRepository testOverrideRepository,
+                                               RemoteOperationClock clock) {
+        this(properties, capabilityPolicy, dictionary, codec, snapshotPolicy, testOverridePolicy,
+                new VehicleLinkStatusPolicy(properties.getSnapshot().getLinkOnlineWindow()),
+                snapshotRepository, testOverrideRepository, clock);
+    }
 
     /**
      * 读取有效快照读模型（UTC 事实，未做隐私裁剪）。
@@ -94,6 +110,9 @@ public class VehicleStateSnapshotQueryAppService {
         for (String fieldCode : codes) {
             fieldResults.add(toFieldResult(fieldCode, effectiveByCode.get(fieldCode), now));
         }
+        // CR-027 D027-02：连接状态只按「真实快照」receivedAt 派生，覆盖行的编辑时刻不得冒充上报
+        Instant lastReportedAt = linkStatusPolicy.lastReportedAt(stored).orElse(null);
+        VehicleLinkStatus linkStatus = linkStatusPolicy.linkStatus(lastReportedAt, now);
         return VehicleStateSnapshotResult.builder()
                 .vin(vin)
                 .snapshotAt(snapshotPolicy.snapshotAt(effective).orElse(null))
@@ -101,6 +120,8 @@ public class VehicleStateSnapshotQueryAppService {
                 .overallQuality(snapshotPolicy.overallQuality(effective, capabilityPolicy.requiredFields(), now))
                 .isRealtime(false)
                 .snapshotVersion(effectiveVersion)
+                .linkStatus(linkStatus)
+                .lastReportedAt(lastReportedAt)
                 .capabilities(capabilities())
                 .fields(fieldResults)
                 .testOverrideEnabled(overrideEnabled)
@@ -134,6 +155,8 @@ public class VehicleStateSnapshotQueryAppService {
                 .overallQuality(result.getOverallQuality())
                 .isRealtime(result.getIsRealtime())
                 .snapshotVersion(result.getSnapshotVersion())
+                .linkStatus(result.getLinkStatus())
+                .lastReportedAt(result.getLastReportedAt())
                 .capabilities(result.getCapabilities())
                 .fields(projected)
                 .testOverrideEnabled(result.getTestOverrideEnabled())

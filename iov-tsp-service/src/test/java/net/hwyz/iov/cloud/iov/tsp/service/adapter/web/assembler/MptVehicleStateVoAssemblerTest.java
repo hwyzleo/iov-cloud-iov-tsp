@@ -53,6 +53,9 @@ class MptVehicleStateVoAssemblerTest {
         assertThat(vo.getTestOverrideActive()).isFalse();
         assertThat(vo.getIsRealtime()).isFalse();
         assertThat(vo.getSnapshotVersion()).isEqualTo("test-abcdef0123456789");
+        // CR-027：连接状态原样透传，最近上报时刻同步转换为展示墙钟
+        assertThat(vo.getLinkStatus()).isEqualTo(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus.ONLINE);
+        assertThat(vo.getLastReportedAt()).isEqualTo(LocalDateTime.parse("2026-12-02T17:00:50"));
         // 内部 Result 保持 UTC（未被原地修改）
         assertThat(result.getSnapshotAt()).isEqualTo(SNAPSHOT_AT);
         assertThat(result.getFields().get(0).getCollectedAt()).isEqualTo(Instant.parse("2026-12-02T09:00:00Z"));
@@ -94,6 +97,8 @@ class MptVehicleStateVoAssemblerTest {
                 .overallQuality(VehicleSnapshotOverallQuality.STALE)
                 .isRealtime(false)
                 .snapshotVersion("test-abcdef0123456789")
+                .linkStatus(net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus.ONLINE)
+                .lastReportedAt(SNAPSHOT_AT)
                 .capabilities(RemoteCapabilityVo.builder().version("cap-v2").build())
                 .testOverrideEnabled(true)
                 .testOverrideActive(false)

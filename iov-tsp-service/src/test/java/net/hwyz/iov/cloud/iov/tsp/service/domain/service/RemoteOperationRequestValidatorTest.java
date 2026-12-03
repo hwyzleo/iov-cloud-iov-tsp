@@ -1,12 +1,15 @@
 package net.hwyz.iov.cloud.iov.tsp.service.domain.service;
 
 import net.hwyz.iov.cloud.framework.common.exception.BusinessException;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RemoteVehicleFieldCode;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.CreateRemoteOperationRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.RemoteOperationTargetRequest;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.remote.RemoteCapabilityCatalog;
+import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspRemoteOperationProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -87,8 +90,32 @@ class RemoteOperationRequestValidatorTest {
         assertError(() -> validator.validate("STATE_REFRESH", withTargets), "401204");
 
         CreateRemoteOperationRequest unknownField = CreateRemoteOperationRequest.builder()
-                .vin(VIN).operationType("STATE_REFRESH").requestedFields(List.of("OUTSIDE_TEMP")).build();
+                .vin(VIN).operationType("STATE_REFRESH").requestedFields(List.of("TIRE_TEMPERATURE_FL")).build();
         assertError(() -> validator.validate("STATE_REFRESH", unknownField), "401203");
+    }
+
+    @Test
+    @DisplayName("TC027-01 max-requested-fields 默认为 40：33 项 P0 合法通过，41 项超上限 401204")
+    void maxRequestedFieldsBoundary() {
+        VehicleFieldDictionary fullDictionary = new VehicleFieldDictionary("vss-fields-3");
+        List<String> p0 = new ArrayList<>(RemoteVehicleFieldCode.p0Catalog().keySet());
+        RemoteOperationRequestValidator bound = new RemoteOperationRequestValidator(
+                new RemoteCapabilityCatalogPolicy(new RemoteCapabilityCatalog("cap-v3",
+                        List.of("STATE_REFRESH", "FIND_VEHICLE"), p0, List.of(),
+                        List.of("LOCK_STATE"), "vss-fields-3"), fullDictionary),
+                8, new TspRemoteOperationProperties().getApi().getMaxRequestedFields());
+
+        CreateRemoteOperationRequest allP0 = CreateRemoteOperationRequest.builder()
+                .vin(VIN).operationType("STATE_REFRESH").requestedFields(p0).build();
+        assertThat(bound.validate("STATE_REFRESH", allP0).requestedFields()).hasSize(33);
+
+        List<String> overLimit = new ArrayList<>(p0);
+        while (overLimit.size() < 41) {
+            overLimit.add("LOCK_STATE");
+        }
+        CreateRemoteOperationRequest tooMany = CreateRemoteOperationRequest.builder()
+                .vin(VIN).operationType("STATE_REFRESH").requestedFields(overLimit).build();
+        assertError(() -> bound.validate("STATE_REFRESH", tooMany), "401204");
     }
 
     @Test

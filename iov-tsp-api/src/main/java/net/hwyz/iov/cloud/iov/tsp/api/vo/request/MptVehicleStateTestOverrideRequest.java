@@ -12,7 +12,7 @@ import java.util.List;
  * <p>
  * 契约要点：
  * <ul>
- *   <li>{@code fields} 1..29 项，{@code fieldCode} 不重复，一次请求一个 VIN，事务内整批生效；</li>
+ *   <li>{@code fields} 1..33 项（CR-027 起 P0 目录共 33 项），{@code fieldCode} 不重复，一次请求一个 VIN，事务内整批生效；</li>
  *   <li>{@code quality} 仅允许 VALID/INVALID/UNSUPPORTED/UNKNOWN（STALE 由旧 collectedAt + TTL 派生）；</li>
  *   <li>{@code collectedAt} 必须是<b>带 Z/offset</b> 的 ISO-8601 绝对时刻（本类用 String 承载，
  *       由应用层严格解析；不接受 MPT 无偏移展示墙钟）；</li>

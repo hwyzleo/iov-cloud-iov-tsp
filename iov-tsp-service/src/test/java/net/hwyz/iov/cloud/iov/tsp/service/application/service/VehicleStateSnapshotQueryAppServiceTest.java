@@ -2,6 +2,7 @@ package net.hwyz.iov.cloud.iov.tsp.service.application.service;
 
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldSource;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldValueType;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleSnapshotOverallQuality;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.VehicleStateFieldResult;
@@ -91,6 +92,9 @@ class VehicleStateSnapshotQueryAppServiceTest {
 
         VehicleStateSnapshotResult result = service.read(VIN);
 
+        // CR-027：空快照连接状态 UNKNOWN、无最近上报时刻
+        assertThat(result.getLinkStatus()).isEqualTo(VehicleLinkStatus.UNKNOWN);
+        assertThat(result.getLastReportedAt()).isNull();
         assertThat(result.getOverallQuality()).isEqualTo(VehicleSnapshotOverallQuality.UNKNOWN);
         assertThat(result.getSnapshotVersion()).isNull();
         assertThat(result.getSnapshotAt()).isNull();
@@ -218,6 +222,54 @@ class VehicleStateSnapshotQueryAppServiceTest {
         assertThat(cleared.getTestOverrideActive()).isFalse();
         assertThat(cleared.getSnapshotVersion()).isEqualTo("v-20261202T090055000Z-base0002");
         assertThat(field(cleared, "LOCK_STATE").getValue()).isEqualTo("UNLOCKED");
+        // CR-027：覆盖不伪造连接状态——真实 receivedAt（09:00:55Z）仍在窗口内 → ONLINE；清除后保持一致
+        assertThat(cleared.getLinkStatus()).isEqualTo(VehicleLinkStatus.ONLINE);
+        assertThat(cleared.getLastReportedAt()).isEqualTo(COLLECTED_AT.plusSeconds(5));
+    }
+
+    @Test
+    @DisplayName("TC027-04 连接状态随最近上报时刻派生，不写库、不影响版本与质量")
+    void linkStatusDerivedFromLastReceivedAt() {
+        when(testOverrideRepository.findByVin(VIN)).thenReturn(List.of());
+        when(snapshotRepository.findByVin(VIN)).thenReturn(List.of(
+                stored("LOCK_STATE", "LOCKED", VehicleFieldQuality.VALID,
+                        Instant.parse("2026-12-02T09:00:20Z")),
+                stored("BATTERY_SOC", "88", VehicleFieldQuality.VALID, COLLECTED_AT)));
+        VehicleStateSnapshotResult online = service.read(VIN);
+        assertThat(online.getLinkStatus()).isEqualTo(VehicleLinkStatus.ONLINE);
+        assertThat(online.getLastReportedAt()).isEqualTo(Instant.parse("2026-12-02T09:00:50Z"));
+
+        // 同一快照重复读取：连接状态派生不改写质量与版本（确定性）
+        VehicleStateSnapshotResult onlineAgain = service.read(VIN);
+        assertThat(onlineAgain.getOverallQuality()).isEqualTo(online.getOverallQuality());
+        assertThat(onlineAgain.getSnapshotVersion()).isEqualTo(online.getSnapshotVersion());
+
+        when(snapshotRepository.findByVin(VIN)).thenReturn(List.of(
+                stored("LOCK_STATE", "LOCKED", VehicleFieldQuality.VALID,
+                        Instant.parse("2026-12-02T08:00:00Z")),
+                stored("BATTERY_SOC", "88", VehicleFieldQuality.VALID,
+                        Instant.parse("2026-12-02T08:00:00Z"))));
+        VehicleStateSnapshotResult offline = service.read(VIN);
+        assertThat(offline.getLinkStatus()).isEqualTo(VehicleLinkStatus.LIKELY_OFFLINE);
+        assertThat(offline.getLastReportedAt()).isEqualTo(Instant.parse("2026-12-02T08:00:00Z"));
+        // 连接状态是读侧元数据，不写库、不触发版本回写
+        verify(snapshotRepository, never()).updateSnapshotVersion(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("TC027-05 覆盖开启时：编辑时刻不被当成上报，连接状态按真实快照 receivedAt 派生")
+    void overrideDoesNotChangeLinkStatus() {
+        properties.getSnapshot().setTestOverrideEnabled(true);
+        when(snapshotRepository.findByVin(VIN)).thenReturn(List.of(
+                stored("LOCK_STATE", "LOCKED", VehicleFieldQuality.VALID,
+                        Instant.parse("2026-12-02T08:00:00Z"))));
+        when(testOverrideRepository.findByVin(VIN)).thenReturn(List.of(
+                override("BATTERY_SOC", "88", VehicleFieldQuality.VALID, NOW, 60)));
+
+        VehicleStateSnapshotResult result = service.read(VIN);
+
+        assertThat(result.getLinkStatus()).isEqualTo(VehicleLinkStatus.LIKELY_OFFLINE);
+        assertThat(result.getLastReportedAt()).isEqualTo(Instant.parse("2026-12-02T08:00:00Z"));
     }
 
     @Test

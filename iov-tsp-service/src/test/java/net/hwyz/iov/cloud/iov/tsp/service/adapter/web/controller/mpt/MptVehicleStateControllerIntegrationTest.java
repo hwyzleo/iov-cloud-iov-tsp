@@ -12,6 +12,7 @@ import net.hwyz.iov.cloud.framework.web.timezone.RequestTimeZoneInterceptor;
 import net.hwyz.iov.cloud.framework.web.timezone.RequestTimeZoneSnapshotResolver;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleFieldValueType;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleLinkStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.VehicleSnapshotOverallQuality;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.RemoteCapabilityVo;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.VehicleStateFieldResult;
@@ -124,6 +125,9 @@ class MptVehicleStateControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.overallQuality").value("FRESH"))
                 .andExpect(jsonPath("$.data.isRealtime").value(false))
                 .andExpect(jsonPath("$.data.snapshotAt").value("2026-12-02T17:00:50.000Z"))
+                .andExpect(jsonPath("$.data.snapshotVersion").value("v-20261202T090050000Z-base0001"))
+                .andExpect(jsonPath("$.data.linkStatus").value("ONLINE"))
+                .andExpect(jsonPath("$.data.lastReportedAt").value("2026-12-02T17:00:50.000Z"))
                 .andExpect(jsonPath("$.data.testOverrideEnabled").value(true))
                 .andExpect(jsonPath("$.data.testOverrideActive").value(false))
                 .andExpect(jsonPath("$.data.fields[0].fieldCode").value("BATTERY_SOC"))
@@ -190,6 +194,8 @@ class MptVehicleStateControllerIntegrationTest {
                 .overallQuality(VehicleSnapshotOverallQuality.FRESH)
                 .isRealtime(false)
                 .snapshotVersion("v-20261202T090050000Z-base0001")
+                .linkStatus(VehicleLinkStatus.ONLINE)
+                .lastReportedAt(SNAPSHOT_AT)
                 .capabilities(RemoteCapabilityVo.builder().version("cap-v2").build())
                 .testOverrideEnabled(true)
                 .testOverrideActive(false)

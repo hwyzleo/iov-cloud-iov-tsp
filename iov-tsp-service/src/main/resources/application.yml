@@ -127,7 +127,7 @@ tsp:
     api:
       idempotency-retention: P1DT3M
       max-targets: 8
-      max-requested-fields: 32
+      max-requested-fields: 40
     operation:
       ttl: PT3M
       dispatch-timeout: PT15S
@@ -203,12 +203,12 @@ tsp:
         "9002": RESULT_UNKNOWN
         "9003": VEHICLE_INTERNAL
     field-dictionary:
-      # CR-026：车端字段字典升级为 vss-fields-2（29 个 P0；须与 TBOX-VSS 同源发布）
-      version: vss-fields-2
+      # CR-027：车端字段字典升级为 vss-fields-3（33 个 P0：新增车外温度与内外 AQI，座舱温度解冻）
+      version: vss-fields-3
     capability:
-      version: cap-v2
+      version: cap-v3
       default-operations: [STATE_REFRESH, FIND_VEHICLE]
-      # 29 个 P0 字段（既有 5 项 + CR-026 新增 24 项）；P2 空调三项不加入
+      # 33 个 P0 字段（既有 5 项 + CR-026 新增 24 项 + CR-027 新增 4 项）；P2 空调状态/目标温度不加入
       default-fields:
         - LOCK_STATE
         - WINDOW_FRONT_LEFT_POSITION
@@ -239,6 +239,10 @@ tsp:
         - LOCATION_ALTITUDE
         - VEHICLE_HEADING
         - VEHICLE_SPEED
+        - CLIMATE_CABIN_TEMP
+        - OUTSIDE_TEMP
+        - CABIN_AIR_QUALITY
+        - OUTSIDE_AIR_QUALITY
       unsupported-fields: []
       # 显式最小必需集（仅原五项）：禁止默认扩成全部 29 项，避免跨车型长期无法 FRESH
       required-fields:
@@ -256,6 +260,8 @@ tsp:
       field-ttl-overrides: {}
       # CR-026 测试覆盖（V23）：默认关闭；仅 dev/test 开启，同时控制读取合并与 MPT 编辑/清除
       test-override-enabled: ${TSP_REMOTE_OPERATION_TEST_OVERRIDE_ENABLED:false}
+      # CR-027 连接状态新鲜度窗口：默认 PT30S（约 3× 车端 10s 周期），读侧派生，非实时 MQTT 会话
+      link-online-window: ${TSP_REMOTE_OPERATION_LINK_ONLINE_WINDOW:PT30S}
       clock-skew-tolerance: PT5M
     rate-limit:
       enabled: true

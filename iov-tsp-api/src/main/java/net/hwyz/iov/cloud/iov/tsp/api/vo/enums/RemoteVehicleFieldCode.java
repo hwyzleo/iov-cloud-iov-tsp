@@ -15,9 +15,10 @@ import java.util.Optional;
  * 字段码权威在 TBOX-VSS 字段字典；云端只做<b>受控表示</b>：枚举出字符串、定点数出工程单位小数。
  * 目录外字段码一律视为不支持（不动态扩展返回）。
  * <p>
- * CR-026 起 P0 共 <b>29</b> 项（既有 5 项 + 新增 24 项），P2 空调三项仍为占位（不解冻）；
- * 目录合计 32 项，与 {@code max-requested-fields=32} 对齐。
- * 本期仍不含车外温度、空气质量、胎温、车门开闭与历史轨迹。
+ * CR-026 起 P0 共 29 项；<b>CR-027 起 P0 共 33 项</b>（座舱温度由 P2 解冻，新增车外温度与内外 AQI），
+ * 目录合计 <b>35</b> 项，与 {@code max-requested-fields=40} 对齐。
+ * P2 空调状态与目标温度仍为占位（不解冻）。
+ * 本期仍不含胎温、车门开闭与历史轨迹。
  *
  * @author hwyz_leo
  */
@@ -197,9 +198,26 @@ public enum RemoteVehicleFieldCode {
     CLIMATE_TARGET_TEMP(VehicleFieldValueType.DECIMAL, "CELSIUS", RemoteOperationPhase.P2),
 
     /**
-     * 座舱温度（同上）
+     * 座舱温度（同上；CR-027 起解冻为 P0）
      */
-    CLIMATE_CABIN_TEMP(VehicleFieldValueType.DECIMAL, "CELSIUS", RemoteOperationPhase.P2);
+    CLIMATE_CABIN_TEMP(VehicleFieldValueType.DECIMAL, "CELSIUS", RemoteOperationPhase.P0),
+
+    // ---------------------------------------------------------------- 环境（CR-027 新增）
+
+    /**
+     * 车外温度（wire 0.1℃ 定点整数，可负值）
+     */
+    OUTSIDE_TEMP(VehicleFieldValueType.DECIMAL, "CELSIUS", RemoteOperationPhase.P0),
+
+    /**
+     * 车内空气质量 AQI（wire AQI 整数 0..500，数值而非档位枚举）
+     */
+    CABIN_AIR_QUALITY(VehicleFieldValueType.INT, "AQI", RemoteOperationPhase.P0),
+
+    /**
+     * 车外空气质量 AQI（同车内编码）
+     */
+    OUTSIDE_AIR_QUALITY(VehicleFieldValueType.INT, "AQI", RemoteOperationPhase.P0);
 
     /**
      * 值类型

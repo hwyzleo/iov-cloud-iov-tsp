@@ -43,6 +43,8 @@ public interface MptVehicleStateVoAssembler {
                 .overallQuality(result.getOverallQuality())
                 .isRealtime(Boolean.FALSE)
                 .snapshotVersion(result.getSnapshotVersion())
+                .linkStatus(result.getLinkStatus())
+                .lastReportedAt(toWallClock(result.getLastReportedAt(), zone))
                 .capabilities(result.getCapabilities())
                 .fields(fields)
                 .testOverrideEnabled(result.getTestOverrideEnabled())

@@ -92,6 +92,7 @@ class VehicleReasonCodeAndCodecTest {
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, 225L)).isEqualTo("22.5");
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, 310L)).isNull();
         assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_STATE, 1L)).isNull();
+        assertThat(codec.encode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, 1000L)).isNull();
         assertThat(codec.decode(RemoteVehicleFieldCode.LOCK_STATE, "LOCKED")).isEqualTo("LOCKED");
         assertThat(codec.decode(RemoteVehicleFieldCode.WINDOW_FRONT_LEFT_POSITION, "50")).isEqualTo(50);
         assertThat(codec.decode(RemoteVehicleFieldCode.CLIMATE_TARGET_TEMP, "22.5").toString()).isEqualTo("22.5");
