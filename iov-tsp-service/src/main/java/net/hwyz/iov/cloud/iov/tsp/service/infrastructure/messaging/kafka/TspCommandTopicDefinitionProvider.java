@@ -2,6 +2,7 @@ package net.hwyz.iov.cloud.iov.tsp.service.infrastructure.messaging.kafka;
 
 import net.hwyz.iov.cloud.framework.kafka.topic.KafkaTopicDefinition;
 import net.hwyz.iov.cloud.framework.kafka.topic.KafkaTopicDefinitionProvider;
+import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspRemoteOperationProperties;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspUserVehicleProperties;
 import org.springframework.stereotype.Component;
 
@@ -14,9 +15,18 @@ import java.util.Map;
 /**
  * TSP Topic 定义提供者（IOV-TSP-DSN-CR-016 保留）
  * <p>
- * TSP 作为 Producer 与 Provisioning Owner 的 Topic 仅剩远控命令 {@code tbox-vagw-cmd}
- * （TboxCmdProducer 生产）。旧安全链路 DLT topic（tsp.device-online.dlt /
- * tsp.tbox-v2c-key-provisioned.dlt）已随旧安全消费者删除，不再声明。
+ * TSP 作为 Producer 与 Provisioning Owner 的 Topic：
+ * <ul>
+ *   <li>{@code tbox-vagw-cmd}（TboxCmdProducer 生产）；</li>
+ *   <li>{@code tsp.user-vehicle-activation-fact}（IOV-TSP-DSN-CR-017，VMD 消费）；</li>
+ *   <li>{@code tsp.rvo.downlink} / {@code tsp.rvo.wake}（IOV-TSP-DSN-CR-023 §6.2/§6.3，VAGW 消费）。
+ *       二者为 TSP 生产、VAGW 消费的外部契约，VAGW 侧<b>有意不纳入</b>其 Catalog
+ *       （{@code VagwRvoTopicDefinitionProvider}：仅消费、缺失时不 fail-fast），
+ *       故预创建责任在 TSP 侧；本 CR 补齐声明，避免 VAGW 长期报
+ *       {@code UNKNOWN_TOPIC_OR_PARTITION}（2026-12-07 生产排查）。</li>
+ * </ul>
+ * 旧安全链路 DLT topic（tsp.device-online.dlt / tsp.tbox-v2c-key-provisioned.dlt）
+ * 已随旧安全消费者删除，不再声明。
  * 消费侧 topic（ccs.sim-status.changed / vmd.vehicle-part-binding.changed / viam.*）
  * 分别由 CCS/VMD/VIAM 声明，TSP 只消费、不重复声明。
  * </p>
@@ -39,6 +49,17 @@ public class TspCommandTopicDefinitionProvider implements KafkaTopicDefinitionPr
     private static final int PARTITIONS = 6;
 
     /**
+     * rvo 两个 Topic 的分区数：3，对齐 VAGW rvo 全族（vagw.rvo.* 均为 3 分区）
+     * 与消费侧并发（edd-vagw-rvo-downlink=3 / edd-vagw-rvo-wake=2）；Key=VIN 保证同 VIN 有序。
+     */
+    private static final int RVO_PARTITIONS = 3;
+
+    /**
+     * rvo 两个 Topic 的副本因子：1，与既有 tbox-vagw-cmd 及 vagw.rvo.* 一致（当前单 Broker 集群能力）
+     */
+    private static final short RVO_REPLICATION_FACTOR = 1;
+
+    /**
      * 远控命令 Topic 副本因子：保持既有值 1（不得因激活事实 Topic 的调整而变更，
      * 终审修复 B-5 要求「不得影响 tbox-vagw-cmd」）
      */
@@ -56,8 +77,12 @@ public class TspCommandTopicDefinitionProvider implements KafkaTopicDefinitionPr
 
     private final TspUserVehicleProperties userVehicleProperties;
 
-    public TspCommandTopicDefinitionProvider(TspUserVehicleProperties userVehicleProperties) {
+    private final TspRemoteOperationProperties remoteOperationProperties;
+
+    public TspCommandTopicDefinitionProvider(TspUserVehicleProperties userVehicleProperties,
+                                             TspRemoteOperationProperties remoteOperationProperties) {
         this.userVehicleProperties = userVehicleProperties;
+        this.remoteOperationProperties = remoteOperationProperties;
     }
 
     /**
@@ -67,6 +92,13 @@ public class TspCommandTopicDefinitionProvider implements KafkaTopicDefinitionPr
      *   <li>{@code tsp.user-vehicle-activation-fact}：用户绑车首次激活候选事实（IOV-TSP-DSN-CR-017，
      *       默认启用，需在 FW-KAFKA Topic 目录登记；VMD 为消费者）。副本因子取独立配置，默认 2，
      *       本地 E2E 可用 {@code TSP_ACTIVATION_FACT_REPLICATION_FACTOR=1} 覆盖。</li>
+     *   <li>{@code tsp.rvo.downlink} / {@code tsp.rvo.wake}：远程车辆操作下行投递与唤醒请求
+     *       （IOV-TSP-DSN-CR-023；VAGW 消费）。{@code tsp.remote-operation.enabled=true} 时声明
+     *       （与通道适配器 KAFKA/STUB、{@code wake.enabled} 无关：VAGW 消费者常驻，Topic 须始终存在）；
+     *       Topic 名取自 {@code dispatch.topic}（{@code tsp.rvo.downlink}，VAGW 消费组
+     *       {@code edd-vagw-rvo-downlink}）与 {@code wake.request-topic}（{@code tsp.rvo.wake}，
+     *       {@code edd-vagw-rvo-wake}），二者由启动守卫锁定为固定契约名；
+     *       分区 3、副本因子 1。</li>
      * </ul>
      *
      * @return Topic 定义集合
@@ -80,6 +112,12 @@ public class TspCommandTopicDefinitionProvider implements KafkaTopicDefinitionPr
             short replicationFactor = resolveReplicationFactor(activationFact);
             definitions.add(new KafkaTopicDefinition(activationFact.getTopic(), PARTITIONS, replicationFactor,
                     topicConfigs(activationFact, replicationFactor)));
+        }
+        if (remoteOperationProperties.isEnabled()) {
+            definitions.add(new KafkaTopicDefinition(
+                    remoteOperationProperties.getDispatch().getTopic(), RVO_PARTITIONS, RVO_REPLICATION_FACTOR));
+            definitions.add(new KafkaTopicDefinition(
+                    remoteOperationProperties.getWake().getRequestTopic(), RVO_PARTITIONS, RVO_REPLICATION_FACTOR));
         }
         return definitions;
     }

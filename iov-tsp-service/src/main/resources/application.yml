@@ -140,6 +140,8 @@ tsp:
     wake:
       # 唤醒通道：KAFKA → 生产 tsp.rvo.wake（Topic 已登记）；受理结论只认 vagw.rvo.wake 事实。
       # 本期 VAGW 通道仅 NONE/STUB，故默认关闭（离线直接 FAILED/WAKE_NOT_SUPPORTED）；通道就绪后置 true。
+      # 注意：enabled=false 不影响 Topic 预创建 —— tsp.rvo.wake 由 TspCommandTopicDefinitionProvider
+      #      在 remote-operation.enabled=true 时声明（分区 3 / 副本因子 1），VAGW 消费者常驻。
       enabled: ${TSP_REMOTE_OPERATION_WAKE_ENABLED:false}
       adapter: ${TSP_REMOTE_OPERATION_WAKE_ADAPTER:KAFKA}
       request-topic: tsp.rvo.wake
@@ -161,7 +163,9 @@ tsp:
       poll-interval-ms: ${TSP_REMOTE_OPERATION_SESSION_POLL_INTERVAL_MS:3000}
       timeout: PT2S
     dispatch:
-      # KAFKA → 生产 tsp.rvo.downlink（Topic 已登记，VAGW 消费组 edd-vagw-rvo-downlink）；STUB → 只记录不投递
+      # KAFKA → 生产 tsp.rvo.downlink（VAGW 消费组 edd-vagw-rvo-downlink）；STUB → 只记录不投递
+      # Topic 由 TspCommandTopicDefinitionProvider 纳入 FW-KAFKA Provisioning Catalog 预创建
+      #   （分区 3 / 副本因子 1，Key=VIN 保证同 VIN 有序）；VAGW 侧不声明外部生产者 Topic。
       # value-contract: vehicle.common.v1.VehicleMessageEnvelope Protobuf bytes
       #   （Envelope.payload 为同版 vehicle.rvo.v1.RemoteOperationRequest bytes，IOV-TSP-DSN-CR-024 §14.5）
       # 不引入 json-enabled/protobuf-enabled/auto-detect/dual-read/双写开关。
