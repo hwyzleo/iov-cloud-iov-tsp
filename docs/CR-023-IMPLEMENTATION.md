@@ -122,7 +122,7 @@ mvn -o test  →  Tests run: 386, Failures: 0, Errors: 0, Skipped: 0   （新增
 
 | # | 风险/决策 | 影响 | 处置 |
 |---|---|---|---|
-| R-1 | rvo 五个 Topic 已登记并接线（v0.11）；`GET /v1/vehicles/{vin}/status` 适配已实现但默认 `STUB`（v0.12，恒 UNKNOWN）；`wake.enabled` 默认 false（VAGW 通道本期仅 NONE/STUB） | 默认配置下会话恒 UNKNOWN → 按「不唤醒、直接投递」；唤醒关闭 → 离线 `FAILED/WAKE_NOT_SUPPORTED`；无真实 Broker/网关环境时未做端到端 | 翻 `session-fact.adapter=VAGW` 与 `wake.enabled=true` 即接入；wire 字段命名（`last_online_at` vs `lastOnlineAt`）联调时核验（已宽容解析） |
+| R-1 | rvo 五个 Topic 已登记并接线（v0.11）；**rvo 输入侧 Topic 责任已明确（2026-12-07 修复）**：`tsp.rvo.downlink` / `tsp.rvo.wake` 由 TSP 在 `TspCommandTopicDefinitionProvider` 中声明并自动预创建（3 分区 / RF 1），VAGW 侧不纳入其 Catalog；`GET /v1/vehicles/{vin}/status` 适配已实现但默认 `STUB`（v0.12，恒 UNKNOWN）；`wake.enabled` 默认 false（VAGW 通道本期仅 NONE/STUB） | 默认配置下会话恒 UNKNOWN → 按「不唤醒、直接投递」；唤醒关闭 → 离线 `FAILED/WAKE_NOT_SUPPORTED`；无真实 Broker/网关环境时未做端到端 | 翻 `session-fact.adapter=VAGW` 与 `wake.enabled=true` 即接入；wire 字段命名（`last_online_at` vs `lastOnlineAt`）联调时核验（已宽容解析） |
 | R-2 | 生成列 `active_vin_key` + UNIQUE 依赖 MySQL 版本（DQ-02），本环境**未能在真库验证** | 若目标库不支持，需退化行锁 + 条件插入 | 已提供 `RemoteOperationSchemaMySqlIt`；退化方案与偏差登记待实施环境确认 |
 | R-3 | `snapshot.read-enabled` / `enabled` 回滚开关关闭时返回 `401206`；快照读取**不校验** ACTIVE 关系（§3.4 未定义该错误） | 关闭态 App 会看到 401206；无关系账号理论上可读快照 | 需产品/安全确认是否加 `401202`（**未擅自扩展契约**） |
 | R-4 | `vehicleStateConfirmed` 仅在「结果携带有效 LOCK_STATE」时为 true；「结果后快照被有效更新」的置位需跨操作回填 | 车锁类 `SUCCEEDED` 可能短时为 false | P0 只有 STATE_REFRESH/FIND_VEHICLE，影响面可控；P1 窗口前补充回填逻辑 |
