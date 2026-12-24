@@ -7,6 +7,10 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.response.PrivacyAuthorizationItemVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.PrivacyAuthorizationItemsVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.UserVehicleRelationVo;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleRelationResult;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingsVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.response.VehicleNicknameVo;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UpdateVehicleNicknameResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleBindingItemResult;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.AgreementBundle;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.AgreementContent;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.PrivacyAuthorizationCatalog;
@@ -59,6 +63,42 @@ public final class ActivationVoAssembler {
                 .relationId(result.getRelationId())
                 .role(result.getRole())
                 .boundAt(result.getBoundAt())
+                .vehicleNickname(result.getVehicleNickname())
+                .build();
+    }
+
+    /**
+     * 当前账号 ACTIVE 绑定列表项应用结果 → 响应 VO（IOV-TSP-DSN-CR-028 D028-03）
+     *
+     * @param result 应用查询结果
+     * @return 列表项 VO
+     */
+    public static BindingsVo toBindingsVo(UserVehicleBindingItemResult result) {
+        if (result == null) {
+            return null;
+        }
+        return BindingsVo.builder()
+                .vin(result.getVin())
+                .relationId(result.getRelationId())
+                .role(result.getRole())
+                .boundAt(result.getBoundAt())
+                .vehicleNickname(result.getVehicleNickname())
+                .build();
+    }
+
+    /**
+     * 设置/清除昵称应用结果 → 响应 VO（IOV-TSP-DSN-CR-028 D028-04）
+     *
+     * @param result 应用结果
+     * @return 昵称 VO
+     */
+    public static VehicleNicknameVo toVehicleNicknameVo(UpdateVehicleNicknameResult result) {
+        if (result == null) {
+            return null;
+        }
+        return VehicleNicknameVo.builder()
+                .vin(result.getVin())
+                .vehicleNickname(result.getVehicleNickname())
                 .build();
     }
 

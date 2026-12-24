@@ -45,4 +45,9 @@ public class UserVehicleRelationResult {
      * 绑定绝对时刻（NOT_BOUND 为空）
      */
     private Instant boundAt;
+
+    /**
+     * 车辆昵称（IOV-TSP-DSN-CR-028 D028-02；未设置或 NOT_BOUND 为 null）
+     */
+    private String vehicleNickname;
 }

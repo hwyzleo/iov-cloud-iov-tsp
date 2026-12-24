@@ -7,18 +7,23 @@ import net.hwyz.iov.cloud.framework.common.bean.ApiResponse;
 import net.hwyz.iov.cloud.framework.common.exception.BusinessException;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.ConfirmVehicleBindingRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.ScanActivationSessionRequest;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.request.UpdateVehicleNicknameRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingOperationVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingsVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ConfirmVehicleBindingVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ScanActivationSessionVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.UserVehicleRelationVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.response.VehicleNicknameVo;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.assembler.ActivationVoAssembler;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.support.TrustedCallerResolver;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UpdateVehicleNicknameResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.service.UserVehicleBindingAppService;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.UserVehicleBindingErrorCode;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.VinNormalizer;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -114,6 +119,44 @@ public class MobileActivationController {
         log.info("用户[{}]查询车辆[{}]当前关系", accountId, maskVin(normalizedVin));
         return ApiResponse.ok(ActivationVoAssembler.toUserVehicleRelationVo(
                 userVehicleBindingAppService.queryCurrentRelation(accountId, normalizedVin)));
+    }
+
+    /**
+     * 批量查询当前账号全部 ACTIVE 绑定及昵称（IOV-TSP-DSN-CR-028 D028-03）
+     *
+     * @return 当前账号 ACTIVE 关系列表
+     */
+    @GetMapping("/bindings")
+    public ApiResponse<List<BindingsVo>> bindings() {
+        String accountId = trustedCallerResolver.requireAppAccount();
+        log.info("用户[{}]查询当前账号车辆绑定列表", maskAccount(accountId));
+        List<BindingsVo> result = userVehicleBindingAppService.listActiveBindings(accountId).stream()
+                .map(ActivationVoAssembler::toBindingsVo)
+                .toList();
+        return ApiResponse.ok(result);
+    }
+
+    /**
+     * 设置/清除车辆昵称（IOV-TSP-DSN-CR-028 D028-04）
+     *
+     * @param request 请求（vin + vehicleNickname；null/空串=清除）
+     * @return 归一 VIN + 规范化昵称
+     */
+    @PutMapping("/binding/nickname")
+    public ApiResponse<VehicleNicknameVo> updateNickname(
+            @RequestBody(required = false) UpdateVehicleNicknameRequest request) {
+        String accountId = trustedCallerResolver.requireAppAccount();
+        UpdateVehicleNicknameResult result = userVehicleBindingAppService.updateNickname(accountId, request);
+        log.info("用户[{}]更新车辆昵称: vin={}, hasNickname={}", maskAccount(accountId),
+                maskVin(result.getVin()), result.getVehicleNickname() != null);
+        return ApiResponse.ok(ActivationVoAssembler.toVehicleNicknameVo(result));
+    }
+
+    private String maskAccount(String accountId) {
+        if (accountId == null || accountId.length() <= 2) {
+            return "***";
+        }
+        return accountId.substring(0, 2) + "***";
     }
 
     private String maskVin(String vin) {

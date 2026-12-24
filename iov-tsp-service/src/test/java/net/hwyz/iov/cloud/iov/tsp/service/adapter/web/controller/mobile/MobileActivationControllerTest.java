@@ -6,10 +6,14 @@ import net.hwyz.iov.cloud.framework.web.context.SecurityContextHolder;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.ActivationSessionState;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.BindingOperationStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.UserVehicleRelationStatus;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.request.UpdateVehicleNicknameRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingOperationVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingsVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ConfirmVehicleBindingVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ScanActivationSessionVo;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.support.TrustedCallerResolver;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UpdateVehicleNicknameResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleBindingItemResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleRelationResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.service.UserVehicleBindingAppService;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.UserVehicleBindingErrorCode;
@@ -23,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,6 +39,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -169,6 +175,7 @@ class MobileActivationControllerTest {
                 .andExpect(jsonPath("$.data.relationId").value("REL-1"))
                 .andExpect(jsonPath("$.data.role").value("PRIMARY_USER"))
                 .andExpect(jsonPath("$.data.boundAt").exists())
+                .andExpect(jsonPath("$.data.vehicleNickname").doesNotExist())
                 .andExpect(jsonPath("$.data.accountId").doesNotExist())
                 .andExpect(jsonPath("$.data.state").doesNotExist())
                 .andExpect(jsonPath("$.data.factRef").doesNotExist())
@@ -253,6 +260,103 @@ class MobileActivationControllerTest {
                         .header("X-User-Id", "account-1")
                         .header("X-Client-Type", "IVI")
                         .param("vin", VIN)))
+                .hasRootCauseInstanceOf(BusinessException.class);
+        verifyNoInteractions(appService);
+    }
+
+    // ================= 车辆昵称偏好（IOV-TSP-DSN-CR-028） =================
+
+    @Test
+    @DisplayName("TC028-01：当前关系返回可选 vehicleNickname")
+    void currentRelationReturnsNickname() throws Exception {
+        when(appService.queryCurrentRelation("account-1", VIN)).thenReturn(UserVehicleRelationResult.builder()
+                .status(UserVehicleRelationStatus.BOUND).vin(VIN).relationId("REL-1").role("PRIMARY_USER")
+                .boundAt(Instant.parse("2026-11-21T10:00:00Z")).vehicleNickname("小白").build());
+
+        mockMvc.perform(get("/api/mobile/activation/v1/binding")
+                        .header("X-User-Id", "account-1")
+                        .header("X-Client-Type", "MOBILE")
+                        .param("vin", VIN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.vehicleNickname").value("小白"));
+    }
+
+    @Test
+    @DisplayName("TC028-02：批量查询返回当前账号 ACTIVE 绑定列表")
+    void bindingsReturnsActiveList() throws Exception {
+        when(appService.listActiveBindings("account-1")).thenReturn(List.of(
+                UserVehicleBindingItemResult.builder().vin(VIN).relationId("REL-1").role("PRIMARY_USER")
+                        .boundAt(Instant.parse("2026-11-21T10:00:00Z")).vehicleNickname("小白").build(),
+                UserVehicleBindingItemResult.builder().vin("LSVAA1234567890AC").relationId("REL-2")
+                        .role("PRIMARY_USER").boundAt(Instant.parse("2026-11-22T10:00:00Z"))
+                        .vehicleNickname(null).build()));
+
+        mockMvc.perform(get("/api/mobile/activation/v1/bindings")
+                        .header("X-User-Id", "account-1")
+                        .header("X-Client-Type", "MOBILE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].vin").value(VIN))
+                .andExpect(jsonPath("$.data[0].relationId").value("REL-1"))
+                .andExpect(jsonPath("$.data[0].vehicleNickname").value("小白"))
+                .andExpect(jsonPath("$.data[0].accountId").doesNotExist())
+                .andExpect(jsonPath("$.data[1].vehicleNickname").value(org.hamcrest.Matchers.nullValue()));
+
+        verify(appService).listActiveBindings("account-1");
+    }
+
+    @Test
+    @DisplayName("TC028-02：批量查询未认证拒绝")
+    void bindingsRejectsMissingAccount() {
+        assertThatThrownBy(() -> mockMvc.perform(get("/api/mobile/activation/v1/bindings")
+                        .header("X-Client-Type", "MOBILE")))
+                .hasRootCauseInstanceOf(BusinessException.class)
+                .rootCause()
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                        .isEqualTo(UserVehicleBindingErrorCode.INVALID_REQUEST.getCode()));
+        verifyNoInteractions(appService);
+    }
+
+    @Test
+    @DisplayName("TC028-03：设置昵称账号取自可信上下文并返回规范化结果")
+    void updateNicknameUsesTrustedAccount() throws Exception {
+        when(appService.updateNickname(eq("account-1"), any(UpdateVehicleNicknameRequest.class)))
+                .thenReturn(UpdateVehicleNicknameResult.builder().vin(VIN).vehicleNickname("小白").build());
+
+        mockMvc.perform(put("/api/mobile/activation/v1/binding/nickname")
+                        .header("X-User-Id", "account-1")
+                        .header("X-Client-Type", "MOBILE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"vin\":\"" + VIN.toLowerCase() + "\",\"vehicleNickname\":\"小白\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.vin").value(VIN))
+                .andExpect(jsonPath("$.data.vehicleNickname").value("小白"));
+
+        verify(appService).updateNickname(eq("account-1"), any(UpdateVehicleNicknameRequest.class));
+    }
+
+    @Test
+    @DisplayName("TC028-04：设置昵称未认证拒绝")
+    void updateNicknameRejectsMissingAccount() {
+        assertThatThrownBy(() -> mockMvc.perform(put("/api/mobile/activation/v1/binding/nickname")
+                        .header("X-Client-Type", "MOBILE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"vin\":\"" + VIN + "\",\"vehicleNickname\":\"小白\"}")))
+                .hasRootCauseInstanceOf(BusinessException.class)
+                .rootCause()
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                        .isEqualTo(UserVehicleBindingErrorCode.INVALID_REQUEST.getCode()));
+        verifyNoInteractions(appService);
+    }
+
+    @Test
+    @DisplayName("TC028-04：设置昵称车机客户端类型不得调用")
+    void updateNicknameRejectsVehicleClientType() {
+        assertThatThrownBy(() -> mockMvc.perform(put("/api/mobile/activation/v1/binding/nickname")
+                        .header("X-User-Id", "account-1")
+                        .header("X-Client-Type", "IVI")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"vin\":\"" + VIN + "\",\"vehicleNickname\":\"小白\"}")))
                 .hasRootCauseInstanceOf(BusinessException.class);
         verifyNoInteractions(appService);
     }

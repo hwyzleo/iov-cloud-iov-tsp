@@ -13,15 +13,19 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RelationSource;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.UserVehicleRelationStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.AgreementAcceptanceRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.ConfirmVehicleBindingRequest;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.request.UpdateVehicleNicknameRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ActivationResultVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.BindingOperationVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ConfirmVehicleBindingVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.CreateActivationSessionVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ScanActivationSessionVo;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UpdateVehicleNicknameResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleBindingItemResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UserVehicleRelationResult;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.UserVehicleBindingErrorCode;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.ActivationPayloadDigest;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.DigestUtils;
+import net.hwyz.iov.cloud.iov.tsp.service.common.util.VinNormalizer;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.ActivationFact;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.ActivationSession;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.ActivationSessionIdempotency;
@@ -31,6 +35,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.BindingOperati
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.DeliveryFacts;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.EligibilityDecision;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehicleAuditRecord;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehiclePreference;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehicleRelation;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.VehicleFacts;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.port.AgreementContentPort;
@@ -42,8 +47,10 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.ActivationSessionIde
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.ActivationSessionRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.BindingOperationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehicleAuditRepository;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehiclePreferenceRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehicleRelationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.BindingEligibilityPolicy;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.service.VehicleNicknamePolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspUserVehicleProperties;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -57,6 +64,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -98,6 +106,7 @@ public class UserVehicleBindingAppService {
     private final ActivationSessionRepository activationSessionRepository;
     private final ActivationSessionIdempotencyRepository activationSessionIdempotencyRepository;
     private final UserVehicleRelationRepository userVehicleRelationRepository;
+    private final UserVehiclePreferenceRepository userVehiclePreferenceRepository;
     private final BindingOperationRepository bindingOperationRepository;
     private final ActivationFactRepository activationFactRepository;
     private final UserVehicleAuditRepository userVehicleAuditRepository;
@@ -383,13 +392,131 @@ public class UserVehicleBindingAppService {
                     .build();
         }
         UserVehicleRelation active = relation.get();
+        // D028-02：BOUND 且已设置昵称返回昵称，否则 null；不改旧字段语义
+        String nickname = userVehiclePreferenceRepository
+                .findActiveByAccountAndVin(accountId, active.getVin())
+                .map(UserVehiclePreference::getVehicleNickname)
+                .filter(value -> value != null && !value.isEmpty())
+                .orElse(null);
         return UserVehicleRelationResult.builder()
                 .status(UserVehicleRelationStatus.BOUND)
                 .vin(active.getVin())
                 .relationId(active.getRelationId())
                 .role(active.getRole())
                 .boundAt(active.getBoundAt())
+                .vehicleNickname(nickname)
                 .build();
+    }
+
+    /**
+     * 查询当前账号全部 ACTIVE 关系及昵称（IOV-TSP-DSN-CR-028 D028-03）。
+     * <p>
+     * 单条 LEFT JOIN SQL 在数据库侧一次性组装关系与昵称，无逐车 N+1、无外部 RPC；
+     * 仅返回 ACTIVE 且 row_valid=1 的关系，RELEASED/逻辑删除/他人关系不返回。
+     *
+     * @param accountId 可信账号
+     * @return 当前账号 ACTIVE 绑定列表（按绑定时间倒序）
+     */
+    public List<UserVehicleBindingItemResult> listActiveBindings(String accountId) {
+        return userVehiclePreferenceRepository.findActiveBindingsWithNickname(accountId).stream()
+                .map(view -> UserVehicleBindingItemResult.builder()
+                        .vin(view.getVin())
+                        .relationId(view.getRelationId())
+                        .role(view.getRole())
+                        .boundAt(view.getBoundAt())
+                        .vehicleNickname(view.getVehicleNickname())
+                        .build())
+                .toList();
+    }
+
+    /**
+     * 设置/清除车辆昵称（IOV-TSP-DSN-CR-028 D028-04）。
+     * <p>
+     * 处理顺序：账号（可信上下文）→ VIN 归一化/格式 → 昵称规范化校验 → ACTIVE 关系前置（无则 401122）→
+     * 同值幂等（零写入）/条件更新/插入（UK 冲突重查后幂等收敛）。仅写偏好表，不参与关系/票据/审计事务。
+     *
+     * @param accountId 可信账号
+     * @param request   请求（vin + vehicleNickname）
+     * @return 归一 VIN + 规范化昵称（清除为 null）
+     */
+    public UpdateVehicleNicknameResult updateNickname(String accountId, UpdateVehicleNicknameRequest request) {
+        if (!properties.getNickname().isEnabled()) {
+            // 回滚开关：仅停止设置/清除写入，偏好表数据保留
+            throw business(UserVehicleBindingErrorCode.DEPENDENCY_UNAVAILABLE);
+        }
+        String vin = request == null ? null : VinNormalizer.normalize(request.getVin());
+        if (!VinNormalizer.isValid(vin)) {
+            throw business(UserVehicleBindingErrorCode.INVALID_REQUEST);
+        }
+        String nickname;
+        try {
+            nickname = VehicleNicknamePolicy.normalize(request.getVehicleNickname());
+        } catch (IllegalArgumentException e) {
+            throw business(UserVehicleBindingErrorCode.INVALID_REQUEST);
+        }
+        if (userVehicleRelationRepository.findActiveByAccountAndVin(accountId, vin).isEmpty()) {
+            // 不区分 NOT_BOUND/RELEASED/他人关系，防枚举
+            throw business(UserVehicleBindingErrorCode.VEHICLE_NICKNAME_FORBIDDEN);
+        }
+        Instant now = clock.instant();
+        Optional<UserVehiclePreference> existing =
+                userVehiclePreferenceRepository.findActiveByAccountAndVin(accountId, vin);
+        if (existing.isPresent() && Objects.equals(nickname, existing.get().getVehicleNickname())) {
+            // 同值幂等：零写入、零审计/日志噪音
+            log.info("车辆昵称设置幂等命中: vin={}, hasNickname={}, length={}", maskVin(vin),
+                    nickname != null, codePointLength(nickname));
+            return UpdateVehicleNicknameResult.builder().vin(vin).vehicleNickname(nickname).build();
+        }
+        if (existing.isEmpty()) {
+            try {
+                userVehiclePreferenceRepository.insert(accountId, vin, nickname, accountId, now);
+            } catch (DuplicateKeyException e) {
+                convergeNicknameUpdate(accountId, vin, nickname, now);
+            }
+        } else {
+            convergeNicknameUpdate(accountId, vin, nickname, now);
+        }
+        log.info("车辆昵称已更新: vin={}, hasNickname={}, length={}", maskVin(vin),
+                nickname != null, codePointLength(nickname));
+        return UpdateVehicleNicknameResult.builder().vin(vin).vehicleNickname(nickname).build();
+    }
+
+    /**
+     * 昵称写入收敛：重读现有行，同值直接成功；否则按 row_version 条件更新，冲突重读重试。
+     *
+     * @param accountId 账号
+     * @param vin       归一 VIN
+     * @param nickname  规范化昵称（可空）
+     * @param now       当前时刻
+     */
+    private void convergeNicknameUpdate(String accountId, String vin, String nickname, Instant now) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Optional<UserVehiclePreference> latest =
+                    userVehiclePreferenceRepository.findActiveByAccountAndVin(accountId, vin);
+            if (latest.isEmpty()) {
+                try {
+                    userVehiclePreferenceRepository.insert(accountId, vin, nickname, accountId, now);
+                    return;
+                } catch (DuplicateKeyException e) {
+                    continue;
+                }
+            }
+            UserVehiclePreference preference = latest.get();
+            if (Objects.equals(nickname, preference.getVehicleNickname())) {
+                return;
+            }
+            int expectedVersion = preference.getRowVersion() == null ? 1 : preference.getRowVersion();
+            if (userVehiclePreferenceRepository.updateNickname(accountId, vin, nickname, expectedVersion,
+                    accountId, now)) {
+                return;
+            }
+        }
+        log.warn("车辆昵称写入并发冲突未收敛: vin={}", maskVin(vin));
+        throw business(UserVehicleBindingErrorCode.DEPENDENCY_UNAVAILABLE);
+    }
+
+    private int codePointLength(String value) {
+        return value == null ? 0 : value.codePointCount(0, value.length());
     }
 
     /**

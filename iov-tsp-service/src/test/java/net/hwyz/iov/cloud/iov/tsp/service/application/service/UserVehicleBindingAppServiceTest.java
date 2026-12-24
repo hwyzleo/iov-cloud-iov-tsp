@@ -8,7 +8,9 @@ import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.BindingResultReason;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.RelationSource;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.UserVehicleRelationStatus;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.request.ConfirmVehicleBindingRequest;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.request.UpdateVehicleNicknameRequest;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.response.ConfirmVehicleBindingVo;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.UpdateVehicleNicknameResult;
 import net.hwyz.iov.cloud.iov.tsp.service.common.exception.UserVehicleBindingErrorCode;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.ActivationPayloadDigest;
 import net.hwyz.iov.cloud.iov.tsp.service.common.util.DigestUtils;
@@ -18,6 +20,8 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.ActivationSess
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.BindingOperation;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.DeliveryFacts;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.DeliveryFactsQuality;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehicleBindingView;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehiclePreference;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.UserVehicleRelation;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.model.activation.VehicleFacts;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.port.AgreementContentPort;
@@ -29,6 +33,7 @@ import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.ActivationSessionIde
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.ActivationSessionRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.BindingOperationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehicleAuditRepository;
+import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehiclePreferenceRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.repository.UserVehicleRelationRepository;
 import net.hwyz.iov.cloud.iov.tsp.service.domain.service.BindingEligibilityPolicy;
 import net.hwyz.iov.cloud.iov.tsp.service.infrastructure.config.TspUserVehicleProperties;
@@ -40,6 +45,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -97,6 +103,8 @@ class UserVehicleBindingAppServiceTest {
     @Mock
     private UserVehicleRelationRepository userVehicleRelationRepository;
     @Mock
+    private UserVehiclePreferenceRepository userVehiclePreferenceRepository;
+    @Mock
     private BindingOperationRepository bindingOperationRepository;
     @Mock
     private ActivationFactRepository activationFactRepository;
@@ -106,14 +114,16 @@ class UserVehicleBindingAppServiceTest {
     private PlatformTransactionManager transactionManager;
 
     private UserVehicleBindingAppService appService;
+    private TspUserVehicleProperties properties;
     private final AtomicReference<BindingOperation> insertedOperation = new AtomicReference<>();
 
     @BeforeEach
     void setUp() {
-        TspUserVehicleProperties properties = new TspUserVehicleProperties();
+        properties = new TspUserVehicleProperties();
         lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         appService = new UserVehicleBindingAppService(agreementContentPort, vehicleFactsPort, orderDeliveryFactsPort,
                 activationSessionRepository, activationSessionIdempotencyRepository, userVehicleRelationRepository,
+                userVehiclePreferenceRepository,
                 bindingOperationRepository, activationFactRepository, userVehicleAuditRepository,
                 new BindingEligibilityPolicy(), properties, new TransactionTemplate(transactionManager),
                 Clock.fixed(NOW, ZoneOffset.UTC));
@@ -419,6 +429,218 @@ class UserVehicleBindingAppServiceTest {
                 .hasMessage("db down");
         verify(userVehicleRelationRepository, never()).insert(any());
         verify(userVehicleAuditRepository, never()).insert(any());
+    }
+
+    // ================= 车辆昵称偏好（IOV-TSP-DSN-CR-028） =================
+
+    private UserVehicleRelation activeRelation() {
+        return UserVehicleRelation.builder()
+                .relationId("REL-1").accountId(ACCOUNT).vin(VIN).role("PRIMARY_USER")
+                .state("ACTIVE").boundAt(Instant.parse("2026-11-21T10:00:00Z"))
+                .rowVersion(1).build();
+    }
+
+    @Test
+    @DisplayName("TC028-01：BOUND 且已设置昵称返回昵称")
+    void queryCurrentRelationReturnsBoundWithNickname() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(UserVehiclePreference.builder()
+                        .accountId(ACCOUNT).vin(VIN).vehicleNickname("小白").build()));
+
+        var result = appService.queryCurrentRelation(ACCOUNT, VIN);
+
+        assertThat(result.getStatus()).isEqualTo(UserVehicleRelationStatus.BOUND);
+        assertThat(result.getVehicleNickname()).isEqualTo("小白");
+        verify(userVehiclePreferenceRepository).findActiveByAccountAndVin(ACCOUNT, VIN);
+        verify(userVehiclePreferenceRepository, never()).insert(anyString(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("TC028-01：BOUND 未设置昵称或昵称为空返回 null")
+    void queryCurrentRelationReturnsBoundWithoutNickname() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.empty());
+
+        var result = appService.queryCurrentRelation(ACCOUNT, VIN);
+
+        assertThat(result.getStatus()).isEqualTo(UserVehicleRelationStatus.BOUND);
+        assertThat(result.getVehicleNickname()).isNull();
+    }
+
+    @Test
+    @DisplayName("TC028-01：NOT_BOUND 不回昵称且不查偏好表")
+    void queryCurrentRelationNotBoundDoesNotQueryPreference() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN)).thenReturn(Optional.empty());
+
+        var result = appService.queryCurrentRelation(ACCOUNT, VIN);
+
+        assertThat(result.getStatus()).isEqualTo(UserVehicleRelationStatus.NOT_BOUND);
+        assertThat(result.getVehicleNickname()).isNull();
+        verifyNoInteractions(userVehiclePreferenceRepository);
+    }
+
+    @Test
+    @DisplayName("TC028-02：批量查询仅返回合并视图字段")
+    void listActiveBindingsMapsFields() {
+        Instant boundAt = Instant.parse("2026-11-21T10:00:00Z");
+        when(userVehiclePreferenceRepository.findActiveBindingsWithNickname(ACCOUNT)).thenReturn(List.of(
+                UserVehicleBindingView.builder().vin(VIN).relationId("REL-1").role("PRIMARY_USER")
+                        .boundAt(boundAt).vehicleNickname("小白").build(),
+                UserVehicleBindingView.builder().vin("LSVAA1234567890AC").relationId("REL-2")
+                        .role("PRIMARY_USER").boundAt(boundAt).vehicleNickname(null).build()));
+
+        var result = appService.listActiveBindings(ACCOUNT);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).getVin()).isEqualTo(VIN);
+        assertThat(result.get(0).getVehicleNickname()).isEqualTo("小白");
+        assertThat(result.get(1).getVehicleNickname()).isNull();
+        verify(userVehiclePreferenceRepository).findActiveBindingsWithNickname(ACCOUNT);
+        verifyNoInteractions(userVehicleRelationRepository);
+    }
+
+    @Test
+    @DisplayName("TC028-03：设置昵称归一化 VIN 并 trim，无偏好行则插入")
+    void updateNicknameInsertsWhenAbsent() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.empty());
+
+        UpdateVehicleNicknameResult result = appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(" " + VIN.toLowerCase() + " ").vehicleNickname("  小白  ").build());
+
+        assertThat(result.getVin()).isEqualTo(VIN);
+        assertThat(result.getVehicleNickname()).isEqualTo("小白");
+        verify(userVehiclePreferenceRepository).insert(ACCOUNT, VIN, "小白", ACCOUNT, NOW);
+        verify(userVehiclePreferenceRepository, never()).updateNickname(anyString(), anyString(), any(), anyInt(),
+                anyString(), any());
+    }
+
+    @Test
+    @DisplayName("TC028-03：清除昵称（空串/null）写 null")
+    void updateNicknameClears() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(UserVehiclePreference.builder()
+                        .accountId(ACCOUNT).vin(VIN).vehicleNickname("小白").rowVersion(2).build()));
+        when(userVehiclePreferenceRepository.updateNickname(ACCOUNT, VIN, null, 2, ACCOUNT, NOW))
+                .thenReturn(true);
+
+        UpdateVehicleNicknameResult result = appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname("").build());
+
+        assertThat(result.getVehicleNickname()).isNull();
+        verify(userVehiclePreferenceRepository).updateNickname(ACCOUNT, VIN, null, 2, ACCOUNT, NOW);
+    }
+
+    @Test
+    @DisplayName("TC028-05：同值幂等成功且零写入")
+    void updateNicknameSameValueIsIdempotent() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(UserVehiclePreference.builder()
+                        .accountId(ACCOUNT).vin(VIN).vehicleNickname("小白").rowVersion(1).build()));
+
+        UpdateVehicleNicknameResult result = appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname(" 小白 ").build());
+
+        assertThat(result.getVehicleNickname()).isEqualTo("小白");
+        verify(userVehiclePreferenceRepository, never()).insert(anyString(), anyString(), any(), anyString(), any());
+        verify(userVehiclePreferenceRepository, never()).updateNickname(anyString(), anyString(), any(), anyInt(),
+                anyString(), any());
+    }
+
+    @Test
+    @DisplayName("TC028-04：无 ACTIVE 关系设置/清除昵称 → 401122")
+    void updateNicknameRejectsWithoutActiveRelation() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname("小白").build()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                        .isEqualTo(UserVehicleBindingErrorCode.VEHICLE_NICKNAME_FORBIDDEN.getCode()));
+        verifyNoInteractions(userVehiclePreferenceRepository);
+    }
+
+    @Test
+    @DisplayName("TC028-04：非法昵称（控制字符/换行/仅空白/超 20 码点）→ 401112")
+    void updateNicknameRejectsInvalidNickname() {
+        List<String> invalid = List.of("\n", "\t小白", "小\n白", "   ", "一二三四五六七八九十一二三四五六七八九十一",
+                "a\u0000b");
+        for (String value : invalid) {
+            assertThatThrownBy(() -> appService.updateNickname(ACCOUNT,
+                    UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname(value).build()))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                            .isEqualTo(UserVehicleBindingErrorCode.INVALID_REQUEST.getCode()));
+        }
+        verifyNoInteractions(userVehicleRelationRepository, userVehiclePreferenceRepository);
+    }
+
+    @Test
+    @DisplayName("TC028-03：20 个 Unicode 码点（含 emoji）合法")
+    void updateNicknameAcceptsTwentyCodePointsWithEmoji() {
+        String nickname = "😀一二三四五六七八九十一二三四五六七八九";
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN)).thenReturn(Optional.empty());
+
+        UpdateVehicleNicknameResult result = appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname(nickname).build());
+
+        assertThat(result.getVehicleNickname()).isEqualTo(nickname);
+    }
+
+    @Test
+    @DisplayName("TC028-04：非法 VIN → 401112 且不查库")
+    void updateNicknameRejectsInvalidVin() {
+        assertThatThrownBy(() -> appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin("LSVIA123").vehicleNickname("小白").build()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                        .isEqualTo(UserVehicleBindingErrorCode.INVALID_REQUEST.getCode()));
+        verifyNoInteractions(userVehicleRelationRepository, userVehiclePreferenceRepository);
+    }
+
+    @Test
+    @DisplayName("TC028-05：并发插入 UK 冲突后重查并幂等收敛")
+    void updateNicknameConvergesOnDuplicateKey() {
+        when(userVehicleRelationRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.of(activeRelation()));
+        when(userVehiclePreferenceRepository.findActiveByAccountAndVin(ACCOUNT, VIN))
+                .thenReturn(Optional.empty(), Optional.of(UserVehiclePreference.builder()
+                        .accountId(ACCOUNT).vin(VIN).vehicleNickname("小白").rowVersion(1).build()));
+        doAnswer(invocation -> {
+            throw new DuplicateKeyException("uk_uvp_account_vin");
+        }).when(userVehiclePreferenceRepository).insert(anyString(), anyString(), any(), anyString(), any());
+
+        UpdateVehicleNicknameResult result = appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname("小白").build());
+
+        assertThat(result.getVehicleNickname()).isEqualTo("小白");
+        verify(userVehiclePreferenceRepository, never()).updateNickname(anyString(), anyString(), any(), anyInt(),
+                anyString(), any());
+    }
+
+    @Test
+    @DisplayName("TC028-05：昵称写入开关关闭 → 401108 回滚保护，不写库")
+    void updateNicknameDisabledReturnsDependencyUnavailable() {
+        properties.getNickname().setEnabled(false);
+
+        assertThatThrownBy(() -> appService.updateNickname(ACCOUNT,
+                UpdateVehicleNicknameRequest.builder().vin(VIN).vehicleNickname("小白").build()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode().getCode())
+                        .isEqualTo(UserVehicleBindingErrorCode.DEPENDENCY_UNAVAILABLE.getCode()));
+        verifyNoInteractions(userVehicleRelationRepository, userVehiclePreferenceRepository);
     }
 
     // ================= 协议同意证据（CMS 契约对齐） =================

@@ -104,7 +104,12 @@ public enum UserVehicleBindingErrorCode implements ErrorCode {
     /**
      * 关系非 ACTIVE、预期 rowVersion 过期或并发状态冲突（IOV-TSP-DSN-CR-021 D021-04）
      */
-    USER_VEHICLE_RELATION_STATE_CONFLICT("401121", "用户车辆关系状态已变更");
+    USER_VEHICLE_RELATION_STATE_CONFLICT("401121", "用户车辆关系状态已变更"),
+
+    /**
+     * 当前账号无该 VIN 的 ACTIVE 关系时设置/清除昵称（不区分 NOT_BOUND/RELEASED/他人，防枚举；IOV-TSP-DSN-CR-028）
+     */
+    VEHICLE_NICKNAME_FORBIDDEN("401122", "当前账号无权设置该车辆昵称");
 
     private final String code;
     private final String message;

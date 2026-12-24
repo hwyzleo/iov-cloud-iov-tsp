@@ -79,6 +79,27 @@ public class TspUserVehicleProperties {
     private Unbind unbind = new Unbind();
 
     /**
+     * 车辆昵称偏好配置（IOV-TSP-DSN-CR-028）
+     */
+    private Nickname nickname = new Nickname();
+
+    /**
+     * 车辆昵称偏好配置。
+     * <p>
+     * {@code enabled=false} 仅用于回滚：停止设置/清除写入（写端点返回 401108），
+     * 偏好表数据保留不删除；查询字段为可选，旧客户端忽略。
+     */
+    @Getter
+    @Setter
+    public static class Nickname {
+
+        /**
+         * 是否启用昵称设置/清除写入（默认 true）
+         */
+        private boolean enabled = true;
+    }
+
+    /**
      * 人工解绑与凭证撤销配置。
      * <p>
      * CIAM 调用必须位于本地关系事务之外；超时/失败不改变已释放关系，
