@@ -20,8 +20,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 幂等摘要 canonical JSON 测试（IOV-TSP-DSN-CR-023 TC023-24 / TC023-26 / TC023-29）。
  * <p>
- * 向量<b>不在代码中抄写</b>：直接读取仓库根 {@code contracts/rvo/v1/golden-vectors.json} 逐字节对拍
- * （V1–V6，bytes + sha256）；文件不存在时跳过（CI 在仓库根执行即为强制项）。
+ * 向量<b>不在代码中抄写</b>：直接读取 PAR-PROTO 仓
+ * {@code cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/golden-vectors.json}
+ * （PAR-PROTO-DSN-CR-015 迁移后的唯一权威来源）逐字节对拍（V1–V6，bytes + sha256）；
+ * 文件不存在时跳过（CI 在仓库根执行即为强制项）。
  *
  * @author hwyz_leo
  */
@@ -33,7 +35,7 @@ class RemoteOperationCanonicalJsonTest {
     @DisplayName("golden-vectors V1–V6：与唯一权威向量集逐字节一致（canonical + sha256）")
     void goldenVectorsMatchByteForByte() throws Exception {
         Path vectors = locateGoldenVectors();
-        Assumptions.assumeTrue(vectors != null, "contracts/rvo/v1/golden-vectors.json not found from workdir");
+        Assumptions.assumeTrue(vectors != null, "PAR-PROTO verify/rvo-canonical-json/golden-vectors.json not found from workdir");
         JsonNode root = JSON.readTree(Files.readString(vectors, StandardCharsets.UTF_8));
         List<String> checked = new ArrayList<>();
         for (JsonNode vector : root.get("vectors")) {
@@ -129,12 +131,25 @@ class RemoteOperationCanonicalJsonTest {
     }
 
     /**
-     * 从工作目录向上查找唯一权威向量集。
+     * 定位 PAR-PROTO 仓内的唯一权威向量集（PAR-PROTO-DSN-CR-015）。
+     * <p>
+     * 优先使用系统属性 {@code rvo.golden.vectors} 或环境变量 {@code RVO_GOLDEN_VECTORS}；
+     * 否则从工作目录向上查找 {@code cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/golden-vectors.json}。
+     * 不保留旧 {@code contracts/rvo/v1} 路径回退，避免双 SSOT。
      */
     static Path locateGoldenVectors() {
+        String override = System.getProperty("rvo.golden.vectors");
+        if (override == null || override.isBlank()) {
+            override = System.getenv("RVO_GOLDEN_VECTORS");
+        }
+        if (override != null && !override.isBlank()) {
+            Path candidate = Path.of(override).toAbsolutePath();
+            return Files.isRegularFile(candidate) ? candidate : null;
+        }
         Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (current != null) {
-            Path candidate = current.resolve("contracts/rvo/v1/golden-vectors.json");
+            Path candidate = current.resolve(
+                    "cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/golden-vectors.json");
             if (Files.isRegularFile(candidate)) {
                 return candidate;
             }

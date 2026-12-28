@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # canonical JSON 实现包装（供三端 CI 对拍，IOV-TSP-DSN-CR-023 §3.8 F1）
 #
-# 用法（在仓库根目录执行）：
-#   python3 contracts/rvo/v1/verify.py \
+# 用法（在 open-iov 工作区根目录执行；向量已由 PAR-PROTO-DSN-CR-015 迁至 PAR-PROTO）：
+#   python3 cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/verify.py \
 #     --impl "cloud/iov/iov-cloud-iov-tsp/iov-tsp-service/scripts/canonical-json-impl.sh"
 #
 # 约定：读取 stdin 的语义请求 JSON，输出唯一合法的 canonical JSON（UTF-8、无空白、键升序、

@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * canonical JSON 命令行实现（供三端 CI 对拍使用）。
  * <p>
- * 用法（与 {@code contracts/rvo/v1/verify.py --impl} 约定一致）：
+ * 用法（与 {@code verify/rvo-canonical-json/verify.py --impl}（PAR-PROTO-DSN-CR-015 迁移后路径） 约定一致）：
  * <pre>
  *   echo '{"operationType":"STATE_REFRESH","vin":"LSGJA52U1NH000001"}' | java ... CanonicalDigestCli
  * </pre>

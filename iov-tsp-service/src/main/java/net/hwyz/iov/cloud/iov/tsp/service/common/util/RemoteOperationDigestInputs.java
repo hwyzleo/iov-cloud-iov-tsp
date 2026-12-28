@@ -15,7 +15,7 @@ import java.util.Map;
  * 幂等摘要输入的两种装配入口（HTTP 请求 / 原始 JSON 树）。
  * <p>
  * 单点装配保证「HTTP 请求」「CI 向量对拍」使用同一摘要口径（§3.8 F1）：
- * {@code contracts/rvo/v1/verify.py --impl} 指向的 CLI 即使用本类。
+ * {@code verify/rvo-canonical-json/verify.py --impl}（PAR-PROTO-DSN-CR-015 迁移后路径） 指向的 CLI 即使用本类。
  *
  * @author hwyz_leo
  */

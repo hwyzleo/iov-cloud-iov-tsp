@@ -63,9 +63,11 @@
 ## 3. 三端向量对拍（canonical JSON）
 
 ```bash
-python3 contracts/rvo/v1/verify.py \
+python3 cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/verify.py \
   --impl "cloud/iov/iov-cloud-iov-tsp/iov-tsp-service/scripts/canonical-json-impl.sh"
 ```
+
+> 说明（2026-12-28）：向量与 verify.py 已由 **PAR-PROTO-DSN-CR-015** 从 `open-iov/contracts/rvo/v1/` 迁至 PAR-PROTO `verify/rvo-canonical-json/`（配套需求 PAR-PROTO-REQ-CR-015，消费端 IOV-TSP-DSN-CR-029 仅对齐路径）；上面 2026-11-30 的实测输出为迁移前历史记录，向量内容与 sha256 未变化。
 
 实测输出（2026-11-30，本地）：
 
@@ -80,7 +82,7 @@ OK   V6
 IMPL-CHECK PASS
 ```
 
-单元测试侧同时读取 `contracts/rvo/v1/golden-vectors.json`（**不在代码中抄写向量**）逐字节校验 canonical/bytes/sha256。
+单元测试侧同时读取 `cloud/parent/iov-cloud-parent-proto/verify/rvo-canonical-json/golden-vectors.json`（**不在代码中抄写向量**；PAR-PROTO-DSN-CR-015 后的唯一权威来源，支持 `-Drvo.golden.vectors=` / `RVO_GOLDEN_VECTORS` 覆盖，无旧路径回退）逐字节校验 canonical/bytes/sha256。
 
 ## 4. 测试结果
 
