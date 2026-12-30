@@ -24,10 +24,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * TSP-DSN-CR-014：MPT Excel 导出展示时区转换测试。
+ * MPT TBOX 结果→VO 时间语义测试。
  * <p>
- * 存储/传输为 UTC 墙钟（DB 语义）；导出面向中国运营人员，需转换为展示时区墙钟（默认 Asia/Shanghai）。
- * JSON 接口仍输出 epoch 数字（绝对时刻），不在本类覆盖。
+ * 存储/传输为 UTC 墙钟（DB 语义）：
+ * <ul>
+ *   <li>JSON 展示 VO 透传 UTC 墙钟，由框架 ISO 序列化为正确的绝对时刻（{@code ...Z}），
+ *       前端 {@code parseTspTime()} 按门户时区只换算一次；</li>
+ *   <li>Excel 导出面向运营人员，仍需转换为展示时区墙钟（默认 Asia/Shanghai），不带 Z 偏移语义。</li>
+ * </ul>
  *
  * @author hwyz_leo
  * @since 2026-10-31
@@ -35,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class MptTboxVoAssemblerTest {
 
     private static final LocalDateTime UTC_WALL = LocalDateTime.of(2026, 10, 10, 8, 0, 0);
+    private static final LocalDateTime REPORTED_DB_UTC_WALL = LocalDateTime.of(2026, 12, 30, 12, 12, 48);
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     private final MptTboxVoAssembler assembler = MptTboxVoAssembler.INSTANCE;
@@ -80,10 +85,23 @@ class MptTboxVoAssemblerTest {
         assertEquals(LocalDateTime.of(2026, 10, 10, 18, 0, 0), vos.get(1).getFirstLoginTime());
     }
 
-    // ---------- TSP-DSN-CR-015 RD-MPT-TZ-002/003：JSON 展示投影 ----------
+    @Test
+    void toExportVo_ReportedScenario_ShouldRemainDisplayZoneWallClock() {
+        MptTboxSummaryResult result = MptTboxSummaryResult.builder()
+                .sn("SN-1")
+                .lastLoginTime(REPORTED_DB_UTC_WALL)
+                .build();
+
+        MptTboxExportVo vo = assembler.toExportVo(result, SHANGHAI);
+
+        // DB UTC 墙钟 2026-12-30 12:12:48 → Excel 展示墙钟 2026-12-30 20:12:48（不带 Z 语义偏移）
+        assertEquals(LocalDateTime.of(2026, 12, 30, 20, 12, 48), vo.getLastLoginTime());
+    }
+
+    // ---------- JSON 展示投影：透传 UTC 墙钟事实（由框架 ISO 序列化为 ...Z） ----------
 
     @Test
-    void toVo_ShouldProjectUtcWallToDisplayZone() {
+    void toVo_JsonShouldPassThroughUtcWallClockRegardlessOfZone() {
         MptTboxSummaryResult result = MptTboxSummaryResult.builder()
                 .sn("SN-1")
                 .firstLoginTime(UTC_WALL)
@@ -95,14 +113,29 @@ class MptTboxVoAssemblerTest {
 
         MptTboxSummaryVo vo = assembler.toVo(result, SHANGHAI);
 
-        // 2026-10-10 08:00:00 UTC 墙钟 → 2026-10-10 16:00:00 上海墙钟
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getFirstLoginTime());
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getCreatedAt());
-        assertEquals(LocalDateTime.of(2026, 10, 18, 16, 0, 0), vo.getLastLoginTime());
-        assertEquals(LocalDateTime.of(2026, 11, 9, 16, 0, 0), vo.getActivateTime());
+        // JSON VO 不提前转换为展示时区墙钟：透传 DB UTC 墙钟，避免与前端门户时区形成双重偏移
+        assertEquals(UTC_WALL, vo.getFirstLoginTime());
+        assertEquals(UTC_WALL, vo.getCreatedAt());
+        assertEquals(UTC_WALL.plusDays(8), vo.getLastLoginTime());
+        assertEquals(UTC_WALL.plusDays(30), vo.getActivateTime());
+        assertEquals(UTC_WALL.plusDays(1), vo.getUpdatedAt());
         // Result 保持 UTC 事实不被修改
         assertEquals(UTC_WALL, result.getFirstLoginTime());
         assertEquals(UTC_WALL.plusDays(8), result.getLastLoginTime());
+    }
+
+    @Test
+    void toVo_ReportedScenario_ShouldPassThroughUtcWallClockWithoutAdvanceShift() {
+        MptTboxSummaryResult result = MptTboxSummaryResult.builder()
+                .sn("SN-1")
+                .lastLoginTime(REPORTED_DB_UTC_WALL)
+                .build();
+
+        MptTboxSummaryVo vo = assembler.toVo(result, SHANGHAI);
+
+        // 禁止提前 +8：JSON VO 保持 2026-12-30 12:12:48，由框架输出 2026-12-30T12:12:48.000Z
+        assertEquals(REPORTED_DB_UTC_WALL, vo.getLastLoginTime());
+        assertEquals(REPORTED_DB_UTC_WALL, result.getLastLoginTime());
     }
 
     @Test
@@ -123,7 +156,7 @@ class MptTboxVoAssemblerTest {
     }
 
     @Test
-    void toVo_DetailAndTimeline_ShouldConvertNestedTimeFields() {
+    void toVo_DetailAndTimeline_JsonShouldPassThroughUtcWallClock() {
         MptTboxDetailResult detail = MptTboxDetailResult.builder()
                 .summary(MptTboxSummaryResult.builder().sn("SN-1").lastLoginTime(UTC_WALL).build())
                 .bindingUpdatedAt(UTC_WALL)
@@ -133,9 +166,9 @@ class MptTboxVoAssemblerTest {
                         .build()))
                 .build();
         MptTboxDetailVo vo = assembler.toVo(detail, SHANGHAI);
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getBindingUpdatedAt());
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getSummary().getLastLoginTime());
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getActivationMilestones().get(0).getOccurredAt());
+        assertEquals(UTC_WALL, vo.getBindingUpdatedAt());
+        assertEquals(UTC_WALL, vo.getSummary().getLastLoginTime());
+        assertEquals(UTC_WALL, vo.getActivationMilestones().get(0).getOccurredAt());
 
         MptTboxTimelineResult timeline = MptTboxTimelineResult.builder()
                 .partial(true)
@@ -145,11 +178,11 @@ class MptTboxVoAssemblerTest {
                         .build()))
                 .build();
         MptTboxTimelineVo tv = assembler.toVo(timeline, SHANGHAI);
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), tv.getMilestones().get(0).getOccurredAt());
+        assertEquals(UTC_WALL, tv.getMilestones().get(0).getOccurredAt());
     }
 
     @Test
-    void toVo_AnomalyTag_ShouldConvertEvaluatedAtAndSince() {
+    void toVo_AnomalyTag_JsonShouldPassThroughUtcWallClock() {
         TboxAnomalyTagResult tag = TboxAnomalyTagResult.builder()
                 .type(TboxAnomalyType.LONG_OFFLINE)
                 .evaluatedAt(UTC_WALL)
@@ -157,8 +190,8 @@ class MptTboxVoAssemblerTest {
                 .durationSeconds(86400L)
                 .build();
         TboxAnomalyTagVo vo = assembler.toVo(tag, SHANGHAI);
-        assertEquals(LocalDateTime.of(2026, 10, 10, 16, 0, 0), vo.getEvaluatedAt());
-        assertEquals(LocalDateTime.of(2026, 10, 9, 16, 0, 0), vo.getSince());
+        assertEquals(UTC_WALL, vo.getEvaluatedAt());
+        assertEquals(UTC_WALL.minusDays(1), vo.getSince());
         assertEquals(TboxAnomalyType.LONG_OFFLINE, vo.getType());
     }
 }

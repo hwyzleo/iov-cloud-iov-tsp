@@ -23,9 +23,12 @@ import java.util.stream.Collectors;
 /**
  * MPT TBOX 结果/VO 转换器
  * <p>
- * TSP-DSN-CR-015 RD-MPT-TZ-002/003：Application Result 保持 UTC 墙钟事实语义，
- * JSON 展示 VO 在此边界按有效展示时区（X-Timezone &gt; 默认 Asia/Shanghai）做一次投影转换；
- * Excel 导出从 UTC Result 直接分叉，禁止从已转换 JSON VO 二次转换。
+ * Application Result 保持 UTC 墙钟事实语义。
+ * JSON 展示 VO 直接透传 UTC 墙钟，由框架按 {@code iov.web.jackson.zone-id=UTC} 序列化为
+ * 带 {@code Z} 的绝对时刻，管理端 {@code parseTspTime()} 按门户所选时区只换算一次；
+ * 禁止在 JSON 投影中提前转换为展示时区墙钟，否则会与前端门户时区形成双重偏移。
+ * Excel 导出仍从 UTC Result 直接分叉，按展示时区（X-Timezone &gt; 默认 Asia/Shanghai）
+ * 转换为本地墙钟，禁止从 JSON VO 二次转换。
  *
  * @author hwyz_leo
  */
@@ -34,7 +37,7 @@ public interface MptTboxVoAssembler {
     MptTboxVoAssembler INSTANCE = new MptTboxVoAssembler() {
     };
 
-    // ---------- JSON 展示投影（按有效展示时区一次转换） ----------
+    // ---------- JSON 展示投影（透传 UTC 墙钟事实，由前端按门户时区一次性展示） ----------
 
     default MptTboxSummaryVo toVo(MptTboxSummaryResult result, ZoneId zone) {
         if (result == null) {
@@ -45,9 +48,9 @@ public interface MptTboxVoAssembler {
                 .vin(result.getVin())
                 .partCode(result.getPartCode())
                 .deviceStatus(result.getDeviceStatus())
-                .firstLoginTime(toDisplay(result.getFirstLoginTime(), zone))
-                .lastLoginTime(toDisplay(result.getLastLoginTime(), zone))
-                .activateTime(toDisplay(result.getActivateTime(), zone))
+                .firstLoginTime(result.getFirstLoginTime())
+                .lastLoginTime(result.getLastLoginTime())
+                .activateTime(result.getActivateTime())
                 .projectionStatus(result.getProjectionStatus())
                 .bindingStatus(result.getBindingStatus())
                 .bindingVersion(result.getBindingVersion())
@@ -60,8 +63,8 @@ public interface MptTboxVoAssembler {
                 .supplierCode(result.getSupplierCode())
                 .hardwareVersion(result.getHardwareVersion())
                 .softwareVersion(result.getSoftwareVersion())
-                .createdAt(toDisplay(result.getCreatedAt(), zone))
-                .updatedAt(toDisplay(result.getUpdatedAt(), zone))
+                .createdAt(result.getCreatedAt())
+                .updatedAt(result.getUpdatedAt())
                 .build();
     }
 
@@ -77,7 +80,7 @@ public interface MptTboxVoAssembler {
                 .vehicleNodeCode(result.getVehicleNodeCode())
                 .bindingId(result.getBindingId())
                 .bindingState(result.getBindingState())
-                .bindingUpdatedAt(toDisplay(result.getBindingUpdatedAt(), zone))
+                .bindingUpdatedAt(result.getBindingUpdatedAt())
                 .activationMilestones(toTimelineItemVos(result.getActivationMilestones(), zone))
                 .linkKeys(toVo(result.getLinkKeys()))
                 .build();
@@ -99,8 +102,8 @@ public interface MptTboxVoAssembler {
         }
         return TboxAnomalyTagVo.builder()
                 .type(result.getType())
-                .evaluatedAt(toDisplay(result.getEvaluatedAt(), zone))
-                .since(toDisplay(result.getSince(), zone))
+                .evaluatedAt(result.getEvaluatedAt())
+                .since(result.getSince())
                 .durationSeconds(result.getDurationSeconds())
                 .build();
     }
@@ -111,7 +114,7 @@ public interface MptTboxVoAssembler {
         }
         return TboxTimelineItemVo.builder()
                 .milestone(result.getMilestone())
-                .occurredAt(toDisplay(result.getOccurredAt(), zone))
+                .occurredAt(result.getOccurredAt())
                 .sourceRef(result.getSourceRef())
                 .detail(result.getDetail())
                 .build();

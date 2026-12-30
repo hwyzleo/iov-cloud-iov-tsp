@@ -37,7 +37,8 @@ import java.util.List;
  * <p>
  * TSP-DSN-CR-015 RD-MPT-TZ-001/003：每请求在控制器入口解析一次有效展示时区
  * （合法 X-Timezone &gt; 框架默认 Asia/Shanghai），交给查询 AppService（筛选对称解析）与
- * JSON/Excel 展示组装；Result 保持 UTC 事实语义。
+ * Excel 导出展示组装；JSON 投影直接透传 UTC 事实，由管理端 {@code parseTspTime()} 按门户时区
+ * 只换算一次；Result 保持 UTC 事实语义。
  *
  * @author hwyz_leo
  */

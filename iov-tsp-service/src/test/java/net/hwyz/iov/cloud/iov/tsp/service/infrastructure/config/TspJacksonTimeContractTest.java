@@ -12,9 +12,20 @@ import net.hwyz.iov.cloud.framework.web.timezone.RequestTimeZoneFallbackResolver
 import net.hwyz.iov.cloud.framework.web.timezone.RequestTimeZoneInterceptor;
 import net.hwyz.iov.cloud.framework.web.timezone.RequestTimeZoneSnapshotResolver;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.TboxVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.TboxAnomalyType;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.enums.TboxTimelineMilestone;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.mpt.MptTboxDetailVo;
 import net.hwyz.iov.cloud.iov.tsp.api.vo.mpt.MptTboxSummaryVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.mpt.MptTboxTimelineVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.mpt.TboxAnomalyTagVo;
+import net.hwyz.iov.cloud.iov.tsp.api.vo.mpt.TboxTimelineItemVo;
+import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.assembler.MptTboxVoAssembler;
 import net.hwyz.iov.cloud.iov.tsp.service.adapter.web.controller.mpt.MptTboxController;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.MptTboxDetailResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.MptTboxSummaryResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.MptTboxTimelineResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.TboxAnomalyTagResult;
+import net.hwyz.iov.cloud.iov.tsp.service.application.dto.result.TboxTimelineItemResult;
 import net.hwyz.iov.cloud.iov.tsp.service.application.service.MptTboxQueryAppService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -29,6 +40,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,11 +63,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <ol>
  *   <li><b>epoch-millis 回归组（CR-013 兼容阶段）</b>：MPT /list 五字段 epoch 毫秒数字（修复“数组”输出）、
  *       双读、启动探针、无关 customizer 共存（不再互相遮蔽）、Service/Feign VO 契约；</li>
- *   <li><b>iso 装配组（CR-015，按 FW-WEB-DSN-CR-003 统一形态）：date-format=iso 时 LocalDateTime
- *       按 zone-id 解释为瞬时后输出固定 3 位毫秒 + {@code Z} 字符串，
- *       MPT /list 经请求时区（X-Timezone &gt; 默认 Asia/Shanghai）投影：上海 +8、UTC 保持、无头默认上海。</li>
+ *   <li><b>iso 装配组（按 FW-WEB-DSN-CR-003 统一形态）：date-format=iso 时 LocalDateTime
+ *       按 zone-id 解释为瞬时后输出固定 3 位毫秒 + {@code Z} 字符串；
+ *       MPT TBOX JSON VO 透传 DB UTC 墙钟事实，输出正确的绝对时刻（如 12:12:48Z）。
+ *       前端 {@code parseTspTime()} 按门户时区只换算一次（Asia/Shanghai 显示 20:12:48）。</li>
  * </ol>
- * ISO 输出（FR-013-1）为切换阶段验收目标，本阶段不启用（TSP-DSN-CR-013 §6）；CR-015 对 MPT 投影字段作局部例外。
+ * ISO 输出（FR-013-1）为切换阶段验收目标，本阶段不启用（TSP-DSN-CR-013 §6）。
  */
 class TspJacksonTimeContractTest {
 
@@ -204,29 +217,115 @@ class TspJacksonTimeContractTest {
     }
 
     @Test
-    void iso_httpList_按请求时区输出展示墙钟() throws Exception {
+    void iso_httpList_透传Utc墙钟输出绝对时刻_不随请求时区二次偏移() throws Exception {
         ObjectMapper mapper = isoMapper();
         MptTboxQueryAppService appService = mock(MptTboxQueryAppService.class);
         when(appService.search(any(), any())).thenReturn(PageResult.<MptTboxSummaryResult>builder()
                 .items(List.of(MptTboxSummaryResult.builder()
                         .sn("SN-1")
-                        .lastLoginTime(SAMPLE_LOCAL) // UTC 墙钟 2026-09-02T08:00
+                        .lastLoginTime(SAMPLE_LOCAL) // DB UTC 墙钟 2026-09-02T08:00
                         .build()))
                 .total(1).page(1).size(20).build());
         MockMvc mockMvc = mptMockMvc(appService, mapper);
 
-        // 上海头 → +8，FW-WEB-DSN-CR-003 固定毫秒 + Z 形态
+        // JSON VO 透传 UTC 墙钟：任何请求时区下都输出同一绝对时刻，前端按门户时区只转换一次
         mockMvc.perform(get("/api/mpt/tbox/v1/list").header("X-Timezone", "Asia/Shanghai"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.items[0].lastLoginTime").value("2026-09-02T16:00:00.000Z"));
-        // UTC 头 → 保持
+                .andExpect(jsonPath("$.data.items[0].lastLoginTime").value("2026-09-02T08:00:00.000Z"));
         mockMvc.perform(get("/api/mpt/tbox/v1/list").header("X-Timezone", "UTC"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].lastLoginTime").value("2026-09-02T08:00:00.000Z"));
-        // 无头 → 框架默认 Asia/Shanghai → +8
         mockMvc.perform(get("/api/mpt/tbox/v1/list"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.items[0].lastLoginTime").value("2026-09-02T16:00:00.000Z"));
+                .andExpect(jsonPath("$.data.items[0].lastLoginTime").value("2026-09-02T08:00:00.000Z"));
+    }
+
+    @Test
+    void iso_mptTboxVo全量时间字段_透传Utc墙钟输出正确Z() {
+        ObjectMapper mapper = isoMapper();
+        LocalDateTime dbUtcWall = LocalDateTime.of(2026, 12, 30, 12, 12, 48);
+
+        MptTboxSummaryResult summaryResult = MptTboxSummaryResult.builder()
+                .sn("SN-1")
+                .firstLoginTime(dbUtcWall)
+                .lastLoginTime(dbUtcWall)
+                .activateTime(dbUtcWall.plusHours(1))
+                .createdAt(dbUtcWall.minusHours(1))
+                .updatedAt(dbUtcWall.plusHours(2))
+                .anomalyTags(List.of(TboxAnomalyTagResult.builder()
+                        .type(TboxAnomalyType.LONG_OFFLINE)
+                        .evaluatedAt(dbUtcWall)
+                        .since(dbUtcWall.minusDays(1))
+                        .durationSeconds(86400L)
+                        .build()))
+                .build();
+        MptTboxDetailResult detailResult = MptTboxDetailResult.builder()
+                .summary(summaryResult)
+                .bindingUpdatedAt(dbUtcWall)
+                .activationMilestones(List.of(TboxTimelineItemResult.builder()
+                        .milestone(TboxTimelineMilestone.FIRST_LOGIN)
+                        .occurredAt(dbUtcWall)
+                        .build()))
+                .build();
+        MptTboxTimelineResult timelineResult = MptTboxTimelineResult.builder()
+                .partial(true)
+                .milestones(List.of(TboxTimelineItemResult.builder()
+                        .milestone(TboxTimelineMilestone.FIRST_LOGIN)
+                        .occurredAt(dbUtcWall)
+                        .build()))
+                .build();
+
+        MptTboxSummaryVo summaryVo = MptTboxVoAssembler.INSTANCE.toVo(summaryResult, ZoneId.of("Asia/Shanghai"));
+        MptTboxDetailVo detailVo = MptTboxVoAssembler.INSTANCE.toVo(detailResult, ZoneId.of("Asia/Shanghai"));
+        MptTboxTimelineVo timelineVo = MptTboxVoAssembler.INSTANCE.toVo(timelineResult, ZoneId.of("Asia/Shanghai"));
+
+        JsonNode summaryNode = mapper.valueToTree(summaryVo);
+        assertEquals("2026-12-30T12:12:48.000Z", summaryNode.get("firstLoginTime").asText());
+        assertEquals("2026-12-30T12:12:48.000Z", summaryNode.get("lastLoginTime").asText());
+        assertEquals("2026-12-30T13:12:48.000Z", summaryNode.get("activateTime").asText());
+        assertEquals("2026-12-30T11:12:48.000Z", summaryNode.get("createdAt").asText());
+        assertEquals("2026-12-30T14:12:48.000Z", summaryNode.get("updatedAt").asText());
+        JsonNode tagNode = summaryNode.get("anomalyTags").get(0);
+        assertEquals("2026-12-30T12:12:48.000Z", tagNode.get("evaluatedAt").asText());
+        assertEquals("2026-12-29T12:12:48.000Z", tagNode.get("since").asText());
+
+        JsonNode detailNode = mapper.valueToTree(detailVo);
+        assertEquals("2026-12-30T12:12:48.000Z", detailNode.get("bindingUpdatedAt").asText());
+        assertEquals("2026-12-30T12:12:48.000Z", detailNode.get("summary").get("lastLoginTime").asText());
+        assertEquals("2026-12-30T12:12:48.000Z",
+                detailNode.get("activationMilestones").get(0).get("occurredAt").asText());
+
+        JsonNode timelineNode = mapper.valueToTree(timelineVo);
+        assertEquals("2026-12-30T12:12:48.000Z",
+                timelineNode.get("milestones").get(0).get("occurredAt").asText());
+    }
+
+    @Test
+    void iso_管理端前台契约_AsiaShanghai最终展示为20261230_201248而非次日041248() throws Exception {
+        ObjectMapper mapper = isoMapper();
+        LocalDateTime dbUtcWall = LocalDateTime.of(2026, 12, 30, 12, 12, 48);
+        MptTboxQueryAppService appService = mock(MptTboxQueryAppService.class);
+        when(appService.search(any(), any())).thenReturn(PageResult.<MptTboxSummaryResult>builder()
+                .items(List.of(MptTboxSummaryResult.builder()
+                        .sn("SN-1")
+                        .lastLoginTime(dbUtcWall)
+                        .build()))
+                .total(1).page(1).size(20).build());
+        MockMvc mockMvc = mptMockMvc(appService, mapper);
+
+        String body = mockMvc.perform(get("/api/mpt/tbox/v1/list").header("X-Timezone", "Asia/Shanghai"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String jsonTime = mapper.readTree(body).path("data").path("items").get(0).get("lastLoginTime").asText();
+        // 后端输出正确的绝对时刻：DB UTC 12:12:48 → 2026-12-30T12:12:48.000Z
+        assertEquals("2026-12-30T12:12:48.000Z", jsonTime);
+
+        // 等价于前端 parseTspTime()：带 Z 字符串按门户时区（Asia/Shanghai）只换算一次
+        LocalDateTime displayed = LocalDateTime.ofInstant(
+                Instant.parse(jsonTime), ZoneId.of("Asia/Shanghai"));
+        String rendered = displayed.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        assertEquals("2026-12-30 20:12:48", rendered);
+        assertFalse("2026-12-31 04:12:48".equals(rendered));
     }
 
     // ---------- 双读：13 位毫秒 / 10 位秒 / ISO 同一时刻；非法格式拒绝 ----------
